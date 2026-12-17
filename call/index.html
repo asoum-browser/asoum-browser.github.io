@@ -27,9 +27,9 @@
 <meta name="theme-color" content="#15803d">
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
 <link rel="apple-touch-icon" href="/icon-192.png">
-<link rel="stylesheet" href="talk.css?v=2.0.37-mxs0zghz">
-<script src="i18n.js?v=2.0.37-mxs0zghz"></script>
-<script src="noble-nostr.js?v=2.0.37-mxs0zghz"></script>
+<link rel="stylesheet" href="talk.css?v=2.0.38-mxs328sh">
+<script src="i18n.js?v=2.0.38-mxs328sh"></script>
+<script src="noble-nostr.js?v=2.0.38-mxs328sh"></script>
 </head>
 <body>
 <main id="app">
@@ -50,9 +50,11 @@
         <input id="name" maxlength="40" autocomplete="off" spellcheck="false" placeholder="ضيف">
         <label class="lbl" for="title" id="title-lbl" hidden>عنوان المكالمة (اختياري)</label>
         <input id="title" maxlength="80" autocomplete="off" placeholder="مثلًا: اجتماع الفريق" hidden>
-        <label class="lbl">رابط الدعوة</label>
-        <div class="invite"><input id="invite" readonly dir="ltr"><button class="btn" id="copy">نسخ</button></div>
-        <p class="hint">أرسل الرابط لمن تريد محادثته. من عنده عصوم يُفتح له فيه، ومن ليس عنده يُفتح في متصفّحه.</p>
+        <div id="invite-box" hidden>
+          <label class="lbl">رابط الدعوة</label>
+          <div class="invite"><input id="invite" readonly dir="ltr"><button class="btn" id="copy">نسخ</button></div>
+          <p class="hint">أرسل الرابط لمن تريد محادثته. من عنده عصوم يُفتح له فيه، ومن ليس عنده يُفتح في متصفّحه.</p>
+        </div>
         <div class="warn" id="tunnel-warn" hidden>
           <b>النفق المشفّر أو Tor مفعّل.</b>
           <span>الاتصال المباشر يُظهر عنوان IP الحقيقي لجهازك للطرف الآخر، ولهذا يمنعه عصوم والنفق مفعّل.</span>
@@ -127,7 +129,7 @@
   </section>
 </main>
 <div class="toast" id="toast" role="status" hidden></div>
-<script src="signal.js?v=2.0.37-mxs0zghz"></script>
-<script src="talk.js?v=2.0.37-mxs0zghz"></script>
+<script src="signal.js?v=2.0.38-mxs328sh"></script>
+<script src="talk.js?v=2.0.38-mxs328sh"></script>
 </body>
 </html>
