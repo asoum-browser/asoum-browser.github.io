@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; connect-src wss:; media-src 'self' blob: mediastream:; img-src 'self' data: blob:; style-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'; frame-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; connect-src wss: https://*.workers.dev; media-src 'self' blob: mediastream:; img-src 'self' data: blob:; style-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'; frame-src 'none'">
 <!--
   اتصال عصوم (Asoum Talk، 2.0.35): مكالمة مباشرة بين المتصفّحات برابط. الصوت والصورة والمحادثة والملفات تنتقل
   من جهاز إلى جهاز (WebRTC، مشفّرة DTLS-SRTP)، والتعارف عبر مرحِّلات Nostr عامة برسائل مشفّرة بمفتاح لا يوجد
@@ -27,9 +27,9 @@
 <meta name="theme-color" content="#15803d">
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
 <link rel="apple-touch-icon" href="/icon-192.png">
-<link rel="stylesheet" href="talk.css?v=2.0.37-mxrv2gwj">
-<script src="i18n.js?v=2.0.37-mxrv2gwj"></script>
-<script src="noble-nostr.js?v=2.0.37-mxrv2gwj"></script>
+<link rel="stylesheet" href="talk.css?v=2.0.37-mxrvbbvj">
+<script src="i18n.js?v=2.0.37-mxrvbbvj"></script>
+<script src="noble-nostr.js?v=2.0.37-mxrvbbvj"></script>
 </head>
 <body>
 <main id="app">
@@ -127,7 +127,7 @@
   </section>
 </main>
 <div class="toast" id="toast" role="status" hidden></div>
-<script src="signal.js?v=2.0.37-mxrv2gwj"></script>
-<script src="talk.js?v=2.0.37-mxrv2gwj"></script>
+<script src="signal.js?v=2.0.37-mxrvbbvj"></script>
+<script src="talk.js?v=2.0.37-mxrvbbvj"></script>
 </body>
 </html>
