@@ -12,9 +12,9 @@
   لا يملك عصوم على asoum-browser.github.io/call.
 -->
 <title>اتصال عصوم</title>
-<link rel="stylesheet" href="talk.css?v=2.0.35-mxro6e6b">
-<script src="i18n.js?v=2.0.35-mxro6e6b"></script>
-<script src="noble-nostr.js?v=2.0.35-mxro6e6b"></script>
+<link rel="stylesheet" href="talk.css?v=2.0.35-mxrq08ev">
+<script src="i18n.js?v=2.0.35-mxrq08ev"></script>
+<script src="noble-nostr.js?v=2.0.35-mxrq08ev"></script>
 </head>
 <body>
 <main id="app">
@@ -33,6 +33,8 @@
       <div class="lobby-side">
         <label class="lbl" for="name">اسمك في المكالمة</label>
         <input id="name" maxlength="40" autocomplete="off" spellcheck="false" placeholder="ضيف">
+        <label class="lbl" for="title" id="title-lbl" hidden>عنوان المكالمة (اختياري)</label>
+        <input id="title" maxlength="80" autocomplete="off" placeholder="مثلًا: اجتماع الفريق" hidden>
         <label class="lbl">رابط الدعوة</label>
         <div class="invite"><input id="invite" readonly dir="ltr"><button class="btn" id="copy">نسخ</button></div>
         <p class="hint">أرسل الرابط لمن تريد محادثته. من عنده عصوم يُفتح له فيه، ومن ليس عنده يُفتح في متصفّحه.</p>
@@ -41,6 +43,7 @@
           <span>الاتصال المباشر يُظهر عنوان IP الحقيقي لجهازك للطرف الآخر، ولهذا يمنعه عصوم والنفق مفعّل.</span>
           <button class="btn" id="tunnel-ok">أفهم، تابع رغم ذلك</button>
         </div>
+        <label class="chk" id="direct-row" hidden><input type="checkbox" id="direct"><span>يدخل من معه الرابط مباشرة دون انتظار إذني</span></label>
         <button class="btn primary big" id="join">انضمّ إلى المكالمة</button>
         <p class="fine">كل طرف يرى عنوان IP للآخر، فهذه طبيعة الاتصال المباشر. لا خادم لعصوم في الطريق، ولا يُحفظ شيء.</p>
       </div>
@@ -50,6 +53,7 @@
   <!-- المكالمة -->
   <section id="call" class="call" hidden>
     <div class="stage">
+      <div class="call-title" id="call-title" dir="auto" hidden></div>
       <div class="grid" id="grid"></div>
       <div class="waiting" id="waiting">
         <button class="x w-x" id="waiting-x" aria-label="إغلاق">×</button>
@@ -58,6 +62,9 @@
         <div class="w-s">أرسل رابط الدعوة لمن تريد محادثته.</div>
         <button class="btn" id="copy2">نسخ رابط الدعوة</button>
       </div>
+      <!-- لصاحب المكالمة: من يطلب الدخول -->
+      <div class="knocks" id="knocks" aria-live="polite"></div>
+      <div class="rec-banner" id="rec-banner" role="status" hidden></div>
     </div>
     <aside class="side" id="side" hidden>
       <div class="side-h"><b>المحادثة</b><button class="x" id="side-x" aria-label="إغلاق">×</button></div>
@@ -78,20 +85,30 @@
         <button class="round" id="c-swap" title="مشاركة نافذة أو شاشة أخرى" hidden><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8.5h14"/><path d="M14.5 5 18 8.5 14.5 12"/><path d="M20 15.5H6"/><path d="M9.5 12 6 15.5 9.5 19"/></svg></button>
         <button class="round" id="c-chat" title="المحادثة والملفات"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.5 14.5a2 2 0 0 1-2 2H8l-4.5 4V6a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2z"/></svg><span class="dot" id="unread" hidden></span></button>
         <button class="round" id="c-link" title="نسخ رابط الدعوة"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg></button>
+        <button class="round" id="c-rec" title="تسجيل المكالمة"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4" fill="currentColor"/></svg></button>
+        <button class="round" id="c-host" title="إعدادات المكالمة (لصاحبها)" hidden><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 19.5 6v5.5c0 4.6-3.2 8.2-7.5 9.5-4.3-1.3-7.5-4.9-7.5-9.5V6z"/><path d="m9 12 2 2 4-4"/></svg></button>
         <button class="round danger" id="c-leave" title="مغادرة المكالمة"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 14.2c4.7-4.3 12.3-4.3 17 0l-2 2.3-3.3-1.3v-2.5a11 11 0 0 0-6.4 0v2.5l-3.3 1.3z"/></svg></button>
       </div>
       <div class="secure" title="الصوت والصورة مشفّران بين الأجهزة مباشرة"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7.5a4 4 0 0 1 8 0V11"/></svg><span>مباشر ومشفّر</span></div>
     </footer>
+    <div class="host-pop" id="host-pop" hidden>
+      <b>إعدادات المكالمة</b>
+      <label class="lbl" for="h-title">عنوان المكالمة</label>
+      <input id="h-title" maxlength="80" autocomplete="off" placeholder="مثلًا: اجتماع الفريق">
+      <label class="chk"><input type="checkbox" id="h-direct"><span>يدخل من معه الرابط مباشرة دون انتظار إذني</span></label>
+      <label class="chk"><input type="checkbox" id="h-chat"><span>يكتب الآخرون في المحادثة</span></label>
+      <label class="chk"><input type="checkbox" id="h-files"><span>يرسل الآخرون الملفات</span></label>
+    </div>
   </section>
 
   <section id="ended" class="ended" hidden>
-    <h2>غادرت المكالمة</h2>
-    <p>لم يُحفظ شيء منها.</p>
+    <h2 id="end-t">غادرت المكالمة</h2>
+    <p id="end-s">لم يُحفظ شيء منها.</p>
     <div class="row"><button class="btn primary" id="rejoin">العودة إليها</button><button class="btn" id="newcall">مكالمة جديدة</button></div>
   </section>
 </main>
 <div class="toast" id="toast" role="status" hidden></div>
-<script src="signal.js?v=2.0.35-mxro6e6b"></script>
-<script src="talk.js?v=2.0.35-mxro6e6b"></script>
+<script src="signal.js?v=2.0.35-mxrq08ev"></script>
+<script src="talk.js?v=2.0.35-mxrq08ev"></script>
 </body>
 </html>
