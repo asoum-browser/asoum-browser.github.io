@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; connect-src wss:; media-src 'self' blob: mediastream:; img-src 'self' data: blob:; style-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'; frame-src 'none'">
+<!--
+  اتصال عصوم (Asoum Talk، 2.0.35): مكالمة مباشرة بين المتصفّحات برابط. الصوت والصورة والمحادثة والملفات تنتقل
+  من جهاز إلى جهاز (WebRTC، مشفّرة DTLS-SRTP)، والتعارف عبر مرحِّلات Nostr عامة برسائل مشفّرة بمفتاح لا يوجد
+  إلا في الرابط بعد علامة #. في عصوم تُحمَّل من asoum-talk://app (src/main/talk.js)، وتُنشر الصفحة نفسها لمن
+  لا يملك عصوم على asoum-browser.github.io/call.
+-->
+<title>اتصال عصوم</title>
+<link rel="stylesheet" href="talk.css">
+<script src="i18n.js"></script>
+<script src="noble-nostr.js"></script>
+</head>
+<body>
+<main id="app">
+  <!-- قبل الدخول: المعاينة والاسم والرابط -->
+  <section id="lobby" class="lobby">
+    <div class="brand"><span class="logo" aria-hidden="true">📹</span><div><h1>مكالمات خاصة</h1><p class="sub">مكالمات الفيديو المباشرة والمشفّرة مع Asoum Talk</p></div></div>
+    <div class="lobby-grid">
+      <div class="preview">
+        <video id="pv" autoplay playsinline muted></video>
+        <div class="pv-off" id="pv-off">الكاميرا مطفأة</div>
+        <div class="pv-ctl">
+          <button class="round" id="l-mic" title="المايك">🎙️</button>
+          <button class="round" id="l-cam" title="الكاميرا">📷</button>
+        </div>
+      </div>
+      <div class="lobby-side">
+        <label class="lbl" for="name">اسمك في المكالمة</label>
+        <input id="name" maxlength="40" autocomplete="off" spellcheck="false" placeholder="ضيف">
+        <label class="lbl">رابط الدعوة</label>
+        <div class="invite"><input id="invite" readonly dir="ltr"><button class="btn" id="copy">نسخ</button></div>
+        <p class="hint">أرسل الرابط لمن تريد محادثته. من عنده عصوم يُفتح له فيه، ومن ليس عنده يُفتح في متصفّحه.</p>
+        <div class="warn" id="tunnel-warn" hidden>
+          <b>النفق المشفّر أو Tor مفعّل.</b>
+          <span>الاتصال المباشر يُظهر عنوان IP الحقيقي لجهازك للطرف الآخر، ولهذا يمنعه عصوم والنفق مفعّل.</span>
+          <button class="btn" id="tunnel-ok">أفهم، تابع رغم ذلك</button>
+        </div>
+        <button class="btn primary big" id="join">انضمّ إلى المكالمة</button>
+        <p class="fine">كل طرف يرى عنوان IP للآخر، فهذه طبيعة الاتصال المباشر. لا خادم لعصوم في الطريق، ولا يُحفظ شيء.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- المكالمة -->
+  <section id="call" class="call" hidden>
+    <div class="stage">
+      <div class="grid" id="grid"></div>
+      <div class="waiting" id="waiting">
+        <div class="w-ico">⏳</div>
+        <div class="w-t">بانتظار انضمام غيرك…</div>
+        <div class="w-s">أرسل رابط الدعوة لمن تريد محادثته.</div>
+        <button class="btn" id="copy2">نسخ رابط الدعوة</button>
+      </div>
+    </div>
+    <aside class="side" id="side" hidden>
+      <div class="side-h"><b>المحادثة</b><button class="x" id="side-x" aria-label="إغلاق">×</button></div>
+      <div class="msgs" id="msgs" aria-live="polite"></div>
+      <form class="composer" id="composer" autocomplete="off">
+        <button type="button" class="ibtn" id="attach" title="إرسال ملف">📎</button>
+        <input id="msg" maxlength="2000" placeholder="اكتب رسالة…">
+        <button class="btn primary" id="send">إرسال</button>
+        <input type="file" id="file" hidden multiple>
+      </form>
+    </aside>
+    <footer class="bar">
+      <div class="status" id="status"></div>
+      <div class="ctl">
+        <button class="round" id="c-mic" title="كتم المايك (Ctrl+D)">🎙️</button>
+        <button class="round" id="c-cam" title="إيقاف الكاميرا (Ctrl+E)">📷</button>
+        <button class="round" id="c-screen" title="مشاركة الشاشة">🖥️</button>
+        <button class="round" id="c-swap" title="مشاركة نافذة أو شاشة أخرى" hidden>🔁</button>
+        <button class="round" id="c-chat" title="المحادثة والملفات">💬<span class="dot" id="unread" hidden></span></button>
+        <button class="round" id="c-link" title="نسخ رابط الدعوة">🔗</button>
+        <button class="round danger" id="c-leave" title="مغادرة المكالمة">📞</button>
+      </div>
+      <div class="secure" title="الصوت والصورة مشفّران بين الأجهزة مباشرة">🔒 مباشر ومشفّر</div>
+    </footer>
+  </section>
+
+  <section id="ended" class="ended" hidden>
+    <h2>غادرت المكالمة</h2>
+    <p>لم يُحفظ شيء منها.</p>
+    <div class="row"><button class="btn primary" id="rejoin">العودة إليها</button><button class="btn" id="newcall">مكالمة جديدة</button></div>
+  </section>
+</main>
+<div class="toast" id="toast" role="status" hidden></div>
+<script src="signal.js"></script>
+<script src="talk.js"></script>
+</body>
+</html>
