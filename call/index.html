@@ -12,9 +12,9 @@
   لا يملك عصوم على asoum-browser.github.io/call.
 -->
 <title>اتصال عصوم</title>
-<link rel="stylesheet" href="talk.css?v=2.0.35-mxrq08ev">
-<script src="i18n.js?v=2.0.35-mxrq08ev"></script>
-<script src="noble-nostr.js?v=2.0.35-mxrq08ev"></script>
+<link rel="stylesheet" href="talk.css?v=2.0.35-mxrq7xno">
+<script src="i18n.js?v=2.0.35-mxrq7xno"></script>
+<script src="noble-nostr.js?v=2.0.35-mxrq7xno"></script>
 </head>
 <body>
 <main id="app">
@@ -98,6 +98,10 @@
       <label class="chk"><input type="checkbox" id="h-direct"><span>يدخل من معه الرابط مباشرة دون انتظار إذني</span></label>
       <label class="chk"><input type="checkbox" id="h-chat"><span>يكتب الآخرون في المحادثة</span></label>
       <label class="chk"><input type="checkbox" id="h-files"><span>يرسل الآخرون الملفات</span></label>
+      <b class="hp-sub">من يسجّل المكالمة</b>
+      <label class="chk"><input type="checkbox" id="h-recall"><span>كل من في المكالمة</span></label>
+      <div class="hp-list" id="h-reclist"></div>
+      <p class="hp-note" id="h-recnote">أنت تسجّل دائمًا. اختر من تأذن له غيرك.</p>
     </div>
   </section>
 
@@ -108,7 +112,7 @@
   </section>
 </main>
 <div class="toast" id="toast" role="status" hidden></div>
-<script src="signal.js?v=2.0.35-mxrq08ev"></script>
-<script src="talk.js?v=2.0.35-mxrq08ev"></script>
+<script src="signal.js?v=2.0.35-mxrq7xno"></script>
+<script src="talk.js?v=2.0.35-mxrq7xno"></script>
 </body>
 </html>
