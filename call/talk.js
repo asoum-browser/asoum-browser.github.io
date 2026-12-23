@@ -4,8 +4,11 @@
  * (perfect negotiation): صاحب المعرّف الأكبر مهذّب يتراجع عند التصادم. لكل طرف قناة بيانات واحدة (متّفق عليها،
  * id 0) للاسم والحالة والمحادثة والملفات.
  *
- * في عصوم: window.talkApi (preload/talk.js) يعطي حال النفق ونسخ الرابط والعنوان. وعلى الويب (الصفحة المنشورة)
- * لا جسر: الحافظة من المتصفّح، والإعدادات الافتراضية.
+ * في عصوم: window.talkApi (preload/talk.js) يعطي حال النفق ونسخ الرابط والعنوان والمواعيد والتفضيلات. وعلى الويب
+ * (الصفحة المنشورة) لا جسر: الحافظة من المتصفّح، والتفضيلات فيه.
+ *
+ * هنا الغرفة والإذن والاتصال والمحادثة والتسجيل. وما سواها في ملفّاته (2.0.41): الأجهزة والتمويه media.js، والواجهة
+ * ui.js، وأدوات الاجتماع tools.js، والشرح النصّي cc.js، وصفحة البداية home.js. تتشارك كلها سياقًا واحدًا (C أدناه).
  */
 (function () {
   const S = window.AsoumSignal;
@@ -34,10 +37,17 @@
     get: (k) => { try { return localStorage.getItem(k); } catch { return null; } },
     set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* */ } }
   };
+  const ico = window.AsoumIco, h = window.AsoumH;
+  const boot = (T && T.boot) || {};
+  /** تفضيلات المستخدم (الأجهزة، والتمويه، والعرض…): في عصوم من إعداداته، وعلى الويب في المتصفّح. */
+  const P = (() => { if (boot.prefs) return { ...boot.prefs }; try { return JSON.parse(store.get('asoumTalkPrefs') || '{}') || {}; } catch { return {}; } })();
+  function savePrefs(patch) { Object.assign(P, patch); if (T && T.prefs) T.prefs(patch).catch(() => {}); else store.set('asoumTalkPrefs', JSON.stringify(P)); }
   const toastEl = $('toast');
   let toastT = 0;
-  function toast(msg, ms = 2600) {
-    toastEl.textContent = msg; toastEl.hidden = false;
+  /** رسالة عابرة، ومعها زرّ إن أُعطي {label, on}. */
+  function toast(msg, ms = 2600, act = null) {
+    toastEl.replaceChildren(h('span', { text: msg }), act ? h('button', { type: 'button', text: act.label, on: { click: () => { toastEl.hidden = true; act.on(); } } }) : '');
+    toastEl.hidden = false;
     clearTimeout(toastT); toastT = setTimeout(() => { toastEl.hidden = true; }, ms);
   }
 
@@ -53,6 +63,8 @@
    * تنشئ غرفة: في عصوم تطلبها من العملية الرئيسية (talk-mint.js)، وفي متصفّح آخر تقول إن المكالمات تُنشأ من عصوم.
    * ورابط لم يوقّعه عصوم (مختلَق، أو ناقص، أو من نسخة قديمة) لا يُدخَل به. ولا يُطلب مايك ولا كاميرا قبل رابط صالح.
    */
+  // صفحة بداية المكالمات (home.js): تبويب بلا غرفة في عصوم
+  if (T && boot.home) { window.AsoumTalkHome({ T, $, __, toast }); return; }
   const secret = S.linkRoom(room);
   if (!secret) {
     if (!room && T && T.newCall) { T.newCall().catch(() => {}); return; }
@@ -63,25 +75,56 @@
       : legacy ? __('صارت المكالمات تُنشأ بروابط يوقّعها عصوم. اطلب من صاحب المكالمة أن يحدّث عصوم وينشئها من جديد.')
         : __('لم يُنشئ هذا الرابطَ متصفّحُ عصوم، أو نُسخ ناقصًا. اطلب من صاحب المكالمة رابطها كاملًا.');
     document.title = __('اتصال عصوم');
+    if (T && T.home) { $('notice-a').hidden = false; $('notice-home').onclick = () => { T.home().catch(() => {}); }; }
     return;
   }
-  // صاحب المكالمة: من أنشأ الغرفة في هذا التبويب (يبقى صاحبها بعد تحديث الصفحة). يأذن بالدخول ويضبط المحادثة.
-  // في عصوم تُنشأ الغرفة الجديدة في العملية الرئيسية فتصل بـ ?new=1: صاحبها هذا التبويب، ويُزال الوسم من العنوان
-  if (new URLSearchParams(location.search).get('new') === '1') {
-    ss.set('asoumTalkHost', room);
-    try { const q = new URLSearchParams(location.search); q.delete('new'); const qs = q.toString(); history.replaceState(null, '', location.pathname + (qs ? '?' + qs : '') + '#' + room); } catch { /* */ }
-  }
-  const isHost = ss.get('asoumTalkHost') === room;
+  /*
+   * صاحب المكالمة: من أنشأ عصومُه الغرفة، ولو أغلق تبويبها وعاد إليها (2.0.41، main/talk.js: ownRoom). يأذن بالدخول
+   * ويضبط المكالمة، ويُثبت للأعضاء أنه صاحبها بتوقيع لا يصنعه غيره (hostKey). والوسم ?new=1 لمن أنشأها في تبويبه.
+   */
+  if (T && new URLSearchParams(location.search).get('new') === '1') ss.set('asoumTalkHost', room);
+  if (/[?&](?:new|go)=/.test(location.search)) { try { const q = new URLSearchParams(location.search); q.delete('new'); q.delete('go'); const qs = q.toString(); history.replaceState(null, '', location.pathname + (qs ? '?' + qs : '') + '#' + room); } catch { /* */ } }
+  const isHost = !!boot.host || !!(T && ss.get('asoumTalkHost') === room);
+  const hostKey = (boot.host && boot.host.key) || '';
+  const openEarly = S.early(room);  // يبدأ المدعوون قبل وصول صاحبها (بِتٌّ من الرابط نفسه)
   const invite = INVITE_BASE + room;
   // في عصوم: رابط الدعوة يظهر في شريط العنوان (نسخه منه، وفتحه مرّة أخرى يعود إلى هذا التبويب)
   try { if (window.talkApi && window.talkApi.setRoom) window.talkApi.setRoom(invite); } catch { /* */ }
   $('invite').value = invite;
 
   const hex = (n) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => b.toString(16).padStart(2, '0')).join('');
-  // المعرّف ثابت في هذا التبويب لهذه الغرفة: بعد تحديث الصفحة يُعرف أنه الطرف نفسه (فلا يطلب الإذن مرّة أخرى)
-  let myId = ss.get('asoumTalkId:' + room);
-  if (!/^[0-9a-f]{16}$/.test(myId || '')) { myId = hex(8); ss.set('asoumTalkId:' + room, myId); }
-  const me = { id: myId, name: '', mic: true, cam: true };
+  /*
+   * هويّة هذا الجهاز في الغرفة: من عاد إليها من جهازه نفسه هو العضو السابق، فلا يُطلب له إذن جديد ولو من تبويب آخر أو
+   * بعد إعادة التشغيل. في عصوم من العملية الرئيسية (boot.sk)، وفي المتصفّحات الأخرى من مخزنها.
+   *
+   * وتبويب ثانٍ للغرفة نفسها في المتصفّح والأول مفتوح: هويّة أخرى له، فلا يختلط الاثنان. يُعرف ذلك بقفل من المتصفّح
+   * (Web Locks) يمسكه التبويب ما دام حيًّا ويُحرَّر لحظة إغلاقه أو انهياره: claim().
+   */
+  const isKey = (x) => /^[0-9a-f]{64}$/.test(String(x || ''));
+  const devStore = 'asoumTalkDev:' + S.idOf(window.AsoumNostr.bytesToHex(window.AsoumNostr.sha256(new TextEncoder().encode('dev|' + room))));
+  let dev = [boot.sk, ss.get('asoumTalkKey:' + room), store.get(devStore)].find(isKey) || hex(32);
+  async function claim() {
+    if (isKey(boot.sk)) return;
+    const mine = ss.get('asoumTalkKey:' + room) === dev;
+    // تحديث الصفحة: قفل الوثيقة السابقة قد يتأخّر تحريره لحظة، فيُعاد السؤال قليلًا
+    let got = await hold(dev, mine ? 12 : 1);
+    if (!got) { dev = hex(32); me.id = S.idOf(dev); hi1 = null; got = await hold(dev, 1); } else if (!isKey(store.get(devStore))) store.set(devStore, dev);
+    ss.set('asoumTalkKey:' + room, dev);
+  }
+  function hold(sk, tries) {
+    if (!navigator.locks) return Promise.resolve(true);
+    return new Promise((done) => {
+      const go = (n) => {
+        navigator.locks.request('asoumTalk:' + S.idOf(sk), { ifAvailable: true }, (l) => {
+          if (l) { done(true); return new Promise(() => {}); }        // يبقى ممسوكًا ما دام التبويب
+          if (n > 1) setTimeout(() => go(n - 1), 150); else done(false);
+          return undefined;
+        }).catch(() => done(true));
+      };
+      go(tries);
+    });
+  }
+  const me = { id: S.idOf(dev), name: '', mic: true, cam: true, hand: 0, comp: false };
   // المايك والكاميرا كما تركهما المستخدم: تحديث الصفحة لا يفتح ما أغلقه (في هذا التبويب لهذه الغرفة)
   try { const mc = JSON.parse(ss.get('asoumTalkMedia:' + room) || 'null'); if (mc) { me.mic = mc.mic !== false; me.cam = mc.cam !== false; } } catch { /* */ }
   const saveMedia = () => ss.set('asoumTalkMedia:' + room, JSON.stringify({ mic: me.mic, cam: me.cam }));
@@ -93,28 +136,82 @@
    * والدخول مباشر). كل طرف يتّصل بصاحب المكالمة وبمن أُذن له فقط.
    */
   // recAll: يسجّل الجميع؛ وإلا صاحب المكالمة ومن في recAllowed وحدهم
-  let policy = { wait: true, chat: true, files: true, title: '', recAll: false, recAllowed: [] };
+  let policy = { wait: true, chat: true, files: true, title: '', recAll: false, recAllowed: [], micAll: true, camAll: true, scrAll: true, except: {}, banned: [], lock: false, react: true, tools: false };
+  /*
+   * تحكّم صاحب المكالمة بالأعضاء (2.0.41): المايك والكاميرا ومشاركة الشاشة، للجميع أو لعضو بعينه، والإخراج.
+   * micAll/camAll/scrAll: الأصل للجميع. except: من يخالف الأصل (المعرّف ← ما خالف فيه). banned: من أُخرجوا.
+   * صاحب المكالمة يمنع ويأذن فقط، ولا يفتح مايك أحد ولا كاميرته. والمنع يُنفَّذ عند العضو نفسه وعند كل من يستقبل
+   * منه (paintAllowed: لا يُسمع ولا يُرى)، فلا يكفي أن يتجاهله طرف معدَّل أو قديم.
+   */
+  const KINDS = ['mic', 'cam', 'scr'];
+  const isId = (x) => /^[0-9a-f]{16}$/.test(String(x || ''));
+  const may = (id, kind) => ((id === me.id ? isHost : id === hostId) ? true : (policy[kind + 'All'] !== false) !== ((policy.except || {})[id] || []).includes(kind));
+  const isBanned = (id) => (policy.banned || []).some((b) => b.id === id);
   let admitted = new Set();
+  // من أثبت هويّة جهازه (devProof): معرّفه لا يُقبل بعدها بلا إثبات، فلا يدخل أحد بمعرّف غيره
+  const cert = new Set();
+  let oldGuests = {};
   if (isHost) {
-    try { policy = Object.assign(policy, JSON.parse(ss.get('asoumTalkPolicy:' + room) || '{}')); } catch { /* */ }
-    try { admitted = new Set((JSON.parse(ss.get('asoumTalkAdmitted:' + room) || '[]') || []).filter((x) => /^[0-9a-f]{16}$/.test(x))); } catch { /* */ }
+    const j = (x) => { try { return JSON.parse(x || 'null') || {}; } catch { return {}; } };
+    const was = j(boot.host && boot.host.state), tab = j(ss.get('asoumTalkState:' + room));
+    const st = tab.policy ? tab : was;
+    policy = Object.assign(policy, st.policy || {});
+    if (!policy.title && boot.host && boot.host.title) policy.title = boot.host.title;
+    for (const x of st.admitted || []) if (isId(x)) admitted.add(x);
+    for (const x of st.cert || []) if (isId(x)) cert.add(x);
+    oldGuests = st.guests || {};
   }
-  const savePolicy = () => { if (isHost) { ss.set('asoumTalkPolicy:' + room, JSON.stringify(policy)); ss.set('asoumTalkAdmitted:' + room, JSON.stringify([...admitted].slice(-200))); } };
-  let hostId = null;         // عند غير صاحبها: معرّف صاحب المكالمة كما أعلن نفسه
+  // حال الغرفة عند صاحبها: في التبويب (تحديث الصفحة)، وفي عصوم (إغلاق التبويب والعودة، والمواعيد بعد إعادة التشغيل)
+  let saveT = 0;
+  const savePolicy = () => {
+    if (!isHost) return;
+    const st = JSON.stringify({ policy, admitted: [...admitted].slice(-200), cert: [...cert].slice(-300), guests: Object.fromEntries(guestNums) });
+    ss.set('asoumTalkState:' + room, st);
+    if (T && T.saveState) { clearTimeout(saveT); saveT = setTimeout(() => T.saveState(st).catch(() => {}), 400); }
+  };
+  let hostId = null;         // عند غير صاحبها: معرّف صاحب المكالمة
+  let hostSure = false;      // أثبت أنه صاحبها بتوقيعه (2.0.41)؛ وإلا فكما أعلن نفسه (نسخة أقدم)
   const denied = new Set();
   const knocks = new Map();  // id → بطاقة الطلب
   let knockState = null;     // عند الضيف: null | 'waiting'
-  me.name = store.get('asoumTalkName') || '';
+  me.name = P.name || store.get('asoumTalkName') || '';
   $('name').value = me.name;
 
   let env = { tunnel: false, relays: null, ice: null };
   let directOk = true;
-  let local = null;          // MediaStream من المايك والكاميرا
   let screen = null;         // MediaStream مشاركة الشاشة
   let signal = null;
   let helloTimer = 0;
   let joined = false;
   const peers = new Map();   // id → peer
+
+  // ── السياق المشترك بين ملفّات الصفحة ──
+  const evs = new Map();
+  const C = {
+    $, __, T, P, savePrefs, room, isHost, me, peers, ss, toast,
+    on: (e, f) => { if (!evs.has(e)) evs.set(e, []); evs.get(e).push(f); },
+    emit: (e, ...a) => { for (const f of evs.get(e) || []) { try { f(...a); } catch (x) { console.error('[talk]', e, x); } } },
+    send: (p, o) => sendTo(p, o), broadcast: (o) => broadcast(o),
+    toHost: (o) => { const p = peers.get(hostId); if (p && p.dcOpen) sendTo(p, o); else toast(__('صاحب المكالمة ليس فيها الآن.')); },
+    policy: () => policy, hostId: () => hostId, may: (id, k) => may(id, k), canRecord: () => canRecord(),
+    nameOf: (p) => nameOf(p), whoIs: (id) => (id === me.id ? myName() : peers.has(id) ? nameOf(peers.get(id)) : __('ضيف')),
+    same: (id) => tools.roomOf(id) === tools.roomOf(me.id),
+    // الكاميرا مطلوبة ما دامت صورتها تُعرض أو تُرسل: وإلا أُغلقت وانطفأ ضوؤها
+    wantCam: () => me.cam && !me.comp && !screen && !audioOnly && (joined || !$('lobby').hidden),
+    sharing: () => !!screen, recording: () => !!rec, startRec: () => startRec(), stopRec: () => stopRec(),
+    mayReact: () => isHost || policy.react !== false,
+    react: (e) => { castRoom({ t: 'react', e }); ui.fly(e, __('أنت'), document.querySelector('.tile.me')); },
+    speakerTile: () => { const p = peers.get(speaker); return p ? p.tile : null; },
+    sysMsg: (t) => sysMsg(t), chime: (k) => chime(k), saveBlob: (b, n) => saveBlob(b, n), paintInto: (g, w, hh) => paintInto(g, w, hh),
+    openSettings: () => (joined ? ui.showPanel('set') : lobbyPanel('set')), openFx: () => (joined ? ui.showPanel('fx') : lobbyPanel('fx')),
+    ownBg: () => ownBg(), setOwnBg: (f) => setOwnBg(f), bgBitmap: (id) => bgBitmap(id)
+  };
+  const media = C.media = window.AsoumTalkMedia(C);
+  const local = media.local;         // ما يُعرض ويُرسل: المايك والكاميرا بعد المعالجة
+  const ui = C.ui = window.AsoumTalkUI(C);
+  const tools = C.tools = window.AsoumTalkTools(C);
+  const cc = C.cc = window.AsoumTalkCc(C);
+  let speaker = '';                  // آخر من تكلّم (لطرق العرض)
 
   /*
    * نسخ الرابط: جسر عصوم، ثم حافظة المتصفّح، ثم الطريقة القديمة (execCommand). وإن رفض المتصفّح كلّها تظهر
@@ -153,55 +250,62 @@
   const dismissWait = () => { waitDismissed = true; $('waiting').hidden = true; };
   $('copy2').onclick = () => { copy(invite); dismissWait(); };
   $('waiting-x').onclick = dismissWait;
-  $('c-link').onclick = () => copy(invite);
   // رابط الدعوة في شاشة الدخول لمن أنشأ المكالمة وحده: من فتح الرابط لا حاجة له بنسخه
-  $('invite-box').hidden = !isHost;
+  $('lb-host').hidden = !isHost;
   if (isHost) {
-    $('direct-row').hidden = false;
     $('direct').checked = !policy.wait;
-    $('direct').onchange = () => { policy.wait = !$('direct').checked; savePolicy(); };
-    $('title-lbl').hidden = false; $('title').hidden = false;
-    $('title').value = policy.title || '';
+    $('direct').onchange = () => { policy.wait = !$('direct').checked; policy.lock = false; savePolicy(); };
+    $('title').value = policy.title || ''; $('name').placeholder = __('صاحب المكالمة');
   }
   const cleanTitle = (t) => String(t || '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
   // عنوان المكالمة: يضعه صاحبها، ويظهر للجميع أعلى المكالمة وفي عنوان التبويب وفي اسم ملف التسجيل
   function paintTitle() {
     const t = policy.title || '';
     $('call-title').textContent = t; $('call-title').hidden = !t || !joined;
-    $('call-title').parentElement.classList.toggle('titled', !!t && joined);
     // طلبات دخول تنتظر: عددها أوّل عنوان التبويب كي يُرى من تبويب آخر
     const k = knocks.size ? '(' + knocks.size + ') ' : '';
     document.title = k + (t ? t + ' · ' + __('اتصال عصوم') : __('اتصال عصوم'));
     if (joined && T && T.setTitle) T.setTitle(t || __('اتصال عصوم'));
   }
 
-  // ── المعاينة قبل الدخول ─────────────────────────────────
-  async function openDevices() {
-    // أعلى ما تعطيه الكاميرا حتى 1080p، والصوت بتنقية الصدى والضجيج
-    const want = { audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } } };
-    try { local = await navigator.mediaDevices.getUserMedia(want); }
-    catch {
-      try { local = await navigator.mediaDevices.getUserMedia({ audio: true }); me.cam = false; toast(__('لا كاميرا متاحة: ستدخل بالصوت وحده.')); }
-      catch { local = new MediaStream(); me.mic = false; me.cam = false; toast(__('لم يُسمح بالمايك ولا الكاميرا: ستسمع وترى الآخرين فقط.'), 4000); }
-    }
-    $('pv').srcObject = local;
-    applyLocal();
-  }
+  // ── المايك والكاميرا (media.js) ─────────────────────────
+  let lastState = '';
+  const myState = () => ({ t: 'state', mic: me.mic && !me.comp, cam: !audioOnly && (me.cam || !!screen), scr: !!screen && !audioOnly, hand: me.hand || 0, comp: me.comp || undefined });
+  function sendState(force) { const st = myState(), k = JSON.stringify(st); if (!force && k === lastState) return; lastState = k; broadcast(st); }
+  /** أزرار المايك والكاميرا، والمعاينة، ومربّعي، وحالتي عند الآخرين. */
   function applyLocal() {
-    if (local) {
-      for (const t of local.getAudioTracks()) t.enabled = me.mic;
-      for (const t of local.getVideoTracks()) t.enabled = me.cam;
-    }
-    const hasCam = !!(local && local.getVideoTracks().length);
-    $('pv-off').hidden = me.cam && hasCam;
-    for (const id of ['l-mic', 'c-mic']) { $(id).classList.toggle('off', !me.mic); $(id).title = me.mic ? __('كتم المايك (Ctrl+D)') : __('تشغيل المايك (Ctrl+D)'); }
-    for (const id of ['l-cam', 'c-cam']) { $(id).classList.toggle('off', !me.cam); $(id).title = me.cam ? __('إيقاف الكاميرا (Ctrl+E)') : __('تشغيل الكاميرا (Ctrl+E)'); }
+    const hasCam = !!media.out('video');
+    for (const id of ['l-mic', 'c-mic']) { $(id).classList.toggle('off', !me.mic); $(id).title = me.mic ? __('كتم المايك (Ctrl+D)') : __('تشغيل المايك (Ctrl+D)'); $(id).setAttribute('aria-label', $(id).title); }
+    for (const id of ['l-cam', 'c-cam']) { $(id).classList.toggle('off', !me.cam); $(id).title = me.cam ? __('إيقاف الكاميرا (Ctrl+E)') : __('تشغيل الكاميرا (Ctrl+E)'); $(id).setAttribute('aria-label', $(id).title); }
+    $('cam-bang').hidden = !media.err.video || media.err.video === 'none' || me.cam;
+    if (!joined) paintLobby();
     const mine = document.querySelector('.tile.me');
     if (mine) mine.classList.toggle('cam-off', !(me.cam && hasCam) && !screen);
-    broadcast({ t: 'state', mic: me.mic, cam: me.cam || !!screen, scr: !!screen && !audioOnly });
+    if (joined) sendState();
   }
-  const toggleMic = () => { me.mic = !me.mic; saveMedia(); applyLocal(); };
-  const toggleCam = () => { me.cam = !me.cam; saveMedia(); applyLocal(); };
+  C.on('media', () => { if (rec && media.out('audio')) rec.addAudio(local); applyLocal(); feedAll(); tellUse(); });
+  /** تنبيه عصوم (نقطة التبويب ورمز شريط العنوان): ما هو مفتوح الآن فعلًا من الكاميرا والمايك والشاشة. */
+  let useWas = '';
+  function tellUse() {
+    if (!T || !T.capture) return;
+    const on = (t) => !!t && t.readyState === 'live';
+    const s = { cam: on(media.raw.video), mic: on(media.raw.audio), scr: !!screen }, k = `${s.cam}${s.mic}${s.scr}`;
+    if (k !== useWas) { useWas = k; T.capture(s); }
+  }
+  // تعذّر فتح الجهاز لا يغيّر ما أراده المستخدم: بعد تحديث الصفحة أو العودة يُحاوَل من جديد (saveMedia للأزرار وحدها)
+  C.on('cam-error', () => { ui.devError('video', joined ? $('c-cam') : $('l-cam')); });
+  C.on('mic-error', () => { ui.devError('audio', joined ? $('c-mic') : $('l-mic')); });
+  // الشرح له مكانه تحت الصور، فلا يغطّي وجهًا ولا اسمًا
+  C.on('cc', () => { $('c-cc').classList.toggle('on', cc.on); document.querySelector('.stage').classList.toggle('has-cc', cc.on); if (joined) { paintRec(); layout(); } });
+  C.on('sink', () => { for (const v of document.querySelectorAll('.tile.peer video')) media.sink(v); applyLocal(); });
+  C.on('devices', () => { for (const v of document.querySelectorAll('.tile.peer video')) media.sink(v); if (!joined) paintLobby(); });
+  C.on('mirror', () => { for (const v of [$('pv'), ...document.querySelectorAll('.fx-v video')]) v.classList.toggle('mir', P.mirror !== false); if (joined) addMyTile(); });
+  C.on('quality', () => { for (const p of peers.values()) p.sentWant = 0; applyQuality(); reportWants(); });
+  const BLOCKED = { mic: () => __('أغلق صاحب المكالمة مايكك.'), cam: () => __('أوقف صاحب المكالمة كاميرتك.'), scr: () => __('أوقف صاحب المكالمة مشاركتك للشاشة.') };
+  const stopped = (kind) => { if (me.comp && kind !== 'scr') { toast(__('هذا جهاز مرافق، بلا مايك ولا كاميرا.')); return true; } if (!joined || may(me.id, kind)) return false; toast(BLOCKED[kind](), 3500); return true; };
+  const toggleMic = () => { if (!me.mic && stopped('mic')) return; me.mic = !me.mic; saveMedia(); media.syncMic(); };
+  // الإيقاف يُغلق الكاميرا نفسها (media.syncCam) لا الصورة وحدها، فينطفئ ضوؤها
+  const toggleCam = () => { if (!me.cam && stopped('cam')) return; me.cam = !me.cam; saveMedia(); applyLocal(); media.syncCam(); };
   $('l-mic').onclick = toggleMic; $('c-mic').onclick = toggleMic;
   $('l-cam').onclick = toggleCam; $('c-cam').onclick = toggleCam;
   document.addEventListener('keydown', (e) => {
@@ -211,33 +315,126 @@
   });
 
   // ── الدخول ───────────────────────────────────────────────
+  // نقرة «انضمام» قبل أن تُعرف هويّة الجهاز وحال النفق تنتظرهما: لا يُدخل بهويّة تتبدّل، ولا يُتّصل مباشرة والنفق يعمل
+  let booted; const ready = new Promise((r) => { booted = r; });
   async function join() {
-    if (env.tunnel && !directOk) return;
+    await ready;
+    if (joined || (env.tunnel && !directOk)) return;
     me.name = ($('name').value || '').trim().slice(0, 40);
     // صاحب المكالمة بلا اسم: «صاحب المكالمة» لا رقم ضيف (الأرقام للضيوف بلا اسم وحدهم، فأوّلهم «ضيف 1»)
     if (isHost) { policy.title = cleanTitle($('title').value); savePolicy(); unnumber(me.id); }
-    store.set('asoumTalkName', me.name);
+    store.set('asoumTalkName', me.name); savePrefs({ name: me.name });
     // تحديث الصفحة لا يُخرج من المكالمة: يُذكر في هذا التبويب وحده أنّه داخلها، فيعود إليها بعد التحديث
     ss.set('asoumTalkIn', room);
-    knockState = null;
+    knockState = null; lobbyPanel('');
     waitDismissed = false; $('lobby').hidden = true; $('call').hidden = false; $('ended').hidden = true;
-    joined = true;
+    joined = true; t0Call = Date.now();
+    $('pv').srcObject = null;
     addMyTile();
-    const { topic, key } = await S.roomKeys(secret);
-    signal = new S.Signal({
-      relays: env.relays || RELAYS, topic, key,
-      onMessage: onSignal,
-      onStatus: ({ open, total }) => { relayState = { open, total }; renderStatus(); }
-    });
-    signal.start();
+    if (me.comp) { me.mic = false; me.cam = false; media.syncMic(); media.syncCam(); }
+    await openSignal();
     helloTimer = setInterval(sayHello, 4000);
-    setTimeout(sayHello, 400);
+    setTimeout(sayHello, 150);
     renderStatus();
-    $('c-host').hidden = !isHost;
+    $('c-host').hidden = !isHost; $('chat-sw').hidden = !isHost; $('ppl-act').hidden = !isHost;
+    $('c-cc').hidden = !cc.can; $('tl-text').hidden = !cc.can;
+    for (const b of ['c-mic', 'c-mic-more']) $(b).disabled = me.comp;
     applyPolicyUi();
-    paintTitle();
+    paintTitle(); paintClock(); tools.changed(); paintPeople();
+    ui.showPanel(''); ui.fit();
   }
+  /** قناة التعارف: تُفتح في شاشة ما قبل الدخول أيضًا ليُعرف من في المكالمة. */
+  let sigP = null;
+  function openSignal() {
+    if (signal) return Promise.resolve();
+    return sigP || (sigP = (async () => {
+      const { topic, key } = await S.roomKeys(secret);
+      signal = new S.Signal({
+        relays: env.relays || RELAYS, topic, key,
+        onMessage: (m) => { if (joined) onSignal(m); else onLobby(m); },
+        onStatus: ({ open, total }) => { relayState = { open, total }; renderStatus(); }
+      });
+      signal.start();
+    })().finally(() => { sigP = null; }));
+  }
+  function closeSignal() { const x = signal; signal = null; if (x) setTimeout(() => { try { x.close(); } catch { /* */ } }, 300); }
   $('join').onclick = () => { join().catch((e) => toast(String(e && e.message || e))); };
+
+  // ── ما قبل الدخول: من في المكالمة، والأجهزة، وطرق أخرى للانضمام ──
+  let t0Call = 0;
+  let here = null, askT = 0;                 // من في المكالمة الآن (عدد، ومعه الأسماء لمن أُذن له)
+  const waiters = new Map();                 // عند صاحبها: من ينتظره {name, t}
+  function lobbyStart() {
+    here = null; waiters.clear();
+    if (env.tunnel && !directOk) return;
+    openSignal().then(() => {
+      clearInterval(askT);
+      const ask = () => { if (joined || $('lobby').hidden) { clearInterval(askT); return; } if (signal) signal.send({ type: 'who', from: me.id }).catch(() => {}); };
+      askT = setInterval(ask, 5000); setTimeout(ask, 900); setTimeout(ask, 2500);
+      setTimeout(() => { if (!here && !joined) { here = { n: 0 }; paintLobby(); } }, 4500);
+    }).catch(() => {});
+  }
+  function onLobby(m) {
+    if (!m || typeof m.from !== 'string' || m.from === me.id || (m.to && m.to !== me.id)) return;
+    if (m.type === 'here') { here = { n: Math.min(50, Math.max(1, Number(m.n) || 1)), names: Array.isArray(m.names) ? m.names.slice(0, 12).map((x) => String(x).slice(0, 40)) : null, t: Date.now() }; paintLobby(); } else if (m.type === 'hello' && isHost && !isBanned(m.from)) { waiters.set(m.from, { name: String(m.name || '').trim().slice(0, 40), t: Date.now() }); paintLobby(); } else if (m.type === 'bye') { waiters.delete(m.from); paintLobby(); }
+  }
+  /** سؤال من شاشة ما قبل الدخول: يجيب صاحب المكالمة، وإلا أوّل من فيها ترتيبًا. الأسماء لمن أُذن له من قبل وحده. */
+  function answerWho(m) {
+    const on = [...peers.values()].filter((p) => p.dcOpen);
+    if (!isHost && ((hostId && peers.has(hostId)) || on.some((p) => p.id < me.id))) return;
+    if (!isHost && !on.length) return;
+    const known = admitted.has(m.from) || (isHost && !policy.wait && !policy.lock);
+    signal.send({ type: 'here', from: me.id, to: m.from, n: on.length + 1, names: known ? [myName(), ...on.map(nameOf)] : undefined }).catch(() => {});
+  }
+  function paintLobby() {
+    const hasCam = !!media.out('video'), x = media.explain('video');
+    $('pv').classList.toggle('mir', P.mirror !== false);
+    const pvSrc = hasCam ? local : null;
+    if ($('pv').srcObject !== pvSrc) $('pv').srcObject = pvSrc;
+    $('pv-off').hidden = me.cam && hasCam;
+    $('pv-msg').textContent = x && media.err.video !== 'none' ? x.t : me.cam ? __('تُفتح الكاميرا…') : x ? x.t : __('الكاميرا مطفأة');
+    $('pv-name').textContent = $('name').value.trim() || myName();
+    $('l-blur').hidden = $('d-fx').hidden = !media.fxCan;
+    $('l-blur').classList.toggle('on', !!P.fx && P.fx !== 'none');
+    for (const [id, k, kind] of [['d-mic', 'mic', 'audio'], ['d-spk', 'spk', ''], ['d-cam', 'cam', 'video']]) {
+      const e = kind && media.explain(kind);
+      $(id).querySelector('span').textContent = e ? e.t : media.current(k) || (k === 'spk' ? __('سماعة النظام') : k === 'mic' ? __('المايك') : __('الكاميرا'));
+      $(id).classList.toggle('bad', !!e);
+    }
+    $('d-spk').hidden = !media.canSink;
+    const w = $('lb-who');
+    const now = Date.now(); const wait = [...waiters.values()].filter((v) => now - v.t < 25000);
+    let t = '';
+    if (isHost && wait.length) t = __('ينتظرك: {0}', wait.map((v) => v.name || __('ضيف')).join('، '));
+    else if (here && here.n && now - here.t < 20000) t = here.names ? __('في المكالمة الآن: {0}', here.names.join('، ')) : __('في المكالمة الآن: {0}', here.n);
+    else if (here) t = isHost || openEarly ? __('لا أحد هنا بعد') : __('لم تبدأ المكالمة بعد. تدخل وتنتظر صاحبها.');
+    w.textContent = t; w.classList.toggle('some', !!t && !(here && !here.n && !wait.length));
+    $('join').textContent = isHost || (here && here.names) || !here || !here.n ? __('انضمّ الآن') : __('اطلب الانضمام');
+  }
+  setInterval(() => { if (!joined && !$('lobby').hidden) { paintLobby(); } }, 5000);
+  setInterval(() => { if (!joined && !$('lobby').hidden) $('pv-lv').firstElementChild.style.width = Math.round(media.level() * 100) + '%'; }, 90);
+  /** الخلفيات أو الإعدادات تحت المعاينة. */
+  let lbp = '';
+  function lobbyPanel(k) {
+    lbp = lbp === k ? '' : k; const el = $('lb-panel');
+    el.hidden = !lbp; el.replaceChildren();
+    if (lbp === 'fx') ui.paintFx(el); else if (lbp === 'set') ui.paintSet(el);
+    if (lbp) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
+  $('name').oninput = () => paintLobby();
+  $('d-mic').onclick = () => { if (media.err.audio) ui.devError('audio', $('d-mic')); else ui.menu($('d-mic'), [...ui.devItems('mic'), { el: ui.meter() }, { sep: true }, { ico: 'noise', label: __('إلغاء الضوضاء'), checked: P.noise === true, k: 'noise', on: () => media.setNoise(P.noise !== true) }]); };
+  $('d-spk').onclick = () => ui.menu($('d-spk'), [...ui.devItems('spk'), { sep: true }, { ico: 'spk', label: __('جرّب السماعة'), k: 'test', stay: true, on: ui.testSpeaker }]);
+  $('d-cam').onclick = () => { if (media.err.video) ui.devError('video', $('d-cam')); else ui.menu($('d-cam'), ui.devItems('cam')); };
+  $('d-fx').onclick = () => lobbyPanel('fx');
+  $('l-blur').onclick = () => { media.setFx(P.fx && P.fx !== 'none' ? 'none' : 'blur').then(() => { if (lbp === 'fx') ui.paintFx($('lb-panel')); }); };
+  $('l-more').onclick = () => ui.menu($('l-more'), [{ ico: 'bg', label: __('الخلفيات والمؤثرات'), disabled: !media.fxCan, on: () => lobbyPanel('fx') }, { ico: 'set', label: __('الإعدادات'), k: 'set', on: () => lobbyPanel('set') }]);
+  $('l-ways').onclick = () => { const o = $('ways').hidden; $('ways').hidden = !o; $('l-ways').setAttribute('aria-expanded', String(o)); };
+  $('w-screen').onclick = async () => {
+    let st = null; try { st = await askScreen(); } catch { return; }
+    try { await join(); useScreen(st); } catch (e) { for (const t of st.getTracks()) t.stop(); toast(String(e && e.message || e)); }
+  };
+  $('w-comp').onclick = () => { me.comp = true; join().catch((e) => { me.comp = false; toast(String(e && e.message || e)); }); };
+  $('l-home').hidden = !(T && T.home); if (T && T.home) { $('l-home').onclick = () => { T.home().catch(() => {}); }; $('gohome').hidden = false; $('gohome').onclick = () => { T.home().catch(() => {}); }; }
 
   /*
    * اختبار الاتصال من هذه الشبكة: لمن في بلد أو شبكة تحجب المكالمات، يرى قبل الدخول ما يصل وما يُحجب: خوادم
@@ -265,6 +462,7 @@
   }
   async function netTest() {
     const box = $('nettest'); const btn = $('nettest-btn');
+    await ready;
     btn.disabled = true; box.hidden = false; box.textContent = __('يُختبر الاتصال من هذه الشبكة… (نحو عشر ثوانٍ)');
     const relays = env.relays || RELAYS;
     const relaysP = Promise.all(relays.map((u) => relayReach(u, 6000)));
@@ -303,14 +501,25 @@
   $('name').onkeydown = (e) => { if (e.key === 'Enter') $('join').click(); };
 
   let relayState = { open: 0, total: 0 };
+  /** بصمة تشفير الاتصال من وصفه: يُوقَّع عليها فلا يُنقل إثبات الهويّة إلى اتصال غير صاحبه. */
+  const fpOf = (sdp) => { const m = /^a=fingerprint:(\S+ [0-9A-Fa-f:]+)/m.exec(String(sdp || '')); return m ? m[1].toLowerCase() : ''; };
+  let hi1 = null;
+  function sayHi(to) { if (signal) signal.send({ type: 'hello', from: me.id, sid, name: me.name, to, pf: hi1 || (hi1 = S.devProof(dev, room, me.id, sid, '')) }).catch(() => {}); }
+  function sayBye() { try { if (signal) signal.send({ type: 'bye', from: me.id, sid, pf: S.devProof(dev, room, me.id, sid, 'bye') }).catch(() => {}); } catch { /* */ } }
+  function sayDesc(to, desc) { if (!signal || !desc) return; const d = desc.toJSON ? desc.toJSON() : desc; signal.send({ type: 'desc', from: me.id, sid, to, desc: d, pf: S.devProof(dev, room, me.id, sid, fpOf(d.sdp)) }).catch(() => {}); }
+  /** هل أثبت مرسل الرسالة أنه الجهاز صاحب المعرّف؟ */
+  function proven(m) { const ok = S.checkDev(room, m, m.type === 'desc' ? fpOf(m.desc && m.desc.sdp) : ''); if (ok && !cert.has(m.from)) { cert.add(m.from); savePolicy(); } return ok; }
+
   function sayHello() {
-    if (!signal) return;
+    if (!signal || !joined) return;
     // أطراف وهمية: إعلان قديم من جلسة انتهت (يعيده مرحِّل) يُنشئ مربّع «يتّصل…» لا يردّ صاحبه أبدًا.
     // من لم يصلنا منه شيء (لا عرض ولا مرشّح) خلال 15 ثانية يُزال بصمت، وإن كان حقيقيًّا عاد بإعلانه التالي
     const now0 = Date.now();
     for (const p of [...peers.values()]) {
       if (!p.born) p.born = now0;
       if (!p.dcOpen && !(p.nIn > 0) && !p.pc.remoteDescription && now0 - p.born > 15000) { dropPeer(p.id, true); continue; }
+      // انقطع بعد اتصال ولم يعد (أُغلق جهازه أو انقطعت شبكته): يُزال مربّعه، وإن عادت شبكته عاد وحده بلا إذن
+      if (p.lostAt && now0 - p.lostAt > 40000) { const nm = nameOf(p); dropPeer(p.id, true); sysMsg(__('انقطع اتصال {0}.', nm)); continue; }
       // تعارفنا ولم يُفتح المسار المباشر خلال 12 ثانية: التمرير احتياطًا
       if (p.pc.remoteDescription && p.pc.connectionState !== 'connected' && !p.relayTried && now0 - p.born > 12000) useRelay(p, true).catch(() => {});
     }
@@ -318,7 +527,7 @@
     for (const p of peers.values()) {
       if (!p.polite && p.pc.signalingState === 'have-local-offer' && p.pc.localDescription) {
         p.waitTicks = (p.waitTicks || 0) + 1;
-        if (p.waitTicks % 2 === 0) signal.send({ type: 'desc', from: me.id, sid, to: p.id, desc: p.pc.localDescription.toJSON() }).catch(() => {});
+        if (p.waitTicks % 2 === 0) sayDesc(p.id, p.pc.localDescription);
       } else p.waitTicks = 0;
     }
     // ما دام أحد لم يتّصل بعد نعلن كل أربع ثوانٍ؛ وبعدها كل عشرين (لمن ينضمّ لاحقًا)
@@ -326,13 +535,19 @@
     const now = Date.now();
     if (connected && now - (sayHello.last || 0) < 20000) return;
     sayHello.last = now;
-    signal.send({ type: 'hello', from: me.id, sid, name: me.name }).catch(() => {});
+    sayHi();
   }
 
   function onSignal(m) {
     if (!m || typeof m.from !== 'string' || !/^[0-9a-f]{16}$/.test(m.from) || m.from === me.id) return;
     if (m.to && m.to !== me.id) return;
-    if (m.type === 'bye') { dropPeer(m.from); return; }
+    if (m.type === 'who') { answerWho(m); return; }
+    // معرّف أثبته جهازه من قبل: لا تُقبل باسمه رسالة دخول بلا إثبات
+    if ((m.type === 'hello' || m.type === 'desc') && !proven(m) && cert.has(m.from)) return;
+    if (m.type === 'bye') { if (!cert.has(m.from) || S.checkDev(room, m, 'bye')) dropPeer(m.from); return; }
+    // وصل أحد وأنا وحدي: أعلن نفسي له الآن، ولا أنتظر إعلاني الدوريّ
+    if (m.type === 'hello' && !m.to && ![...peers.values()].some((x) => x.dcOpen) && Date.now() - (onSignal.nudge || 0) > 1500) { onSignal.nudge = Date.now(); sayHi(); }
+    if (m.type === 'kick') { if (m.to === me.id && m.from === hostId) leave('kicked'); return; }
     // ردّ صاحب المكالمة على طلب الدخول
     if (m.to === me.id && (m.type === 'wait' || m.type === 'deny' || m.type === 'admit')) { onKnockReply(m); return; }
     let p = peers.get(m.from);
@@ -353,7 +568,7 @@
       if (peers.size >= MAX_PEERS) { if (m.type === 'hello') signal.send({ type: 'full', from: me.id, to: m.from }).catch(() => {}); return; }
       p = makePeer(m.from);
       p.sid = m.sid || null;
-      if (m.type === 'hello') signal.send({ type: 'hello', from: me.id, sid, name: me.name, to: m.from }).catch(() => {});
+      if (m.type === 'hello') sayHi(m.from);
     }
     if (!p.sid && m.sid) p.sid = m.sid;
     if (m.type === 'relay') {
@@ -374,21 +589,30 @@
    */
   function meetAdmitted() {
     if (!signal) return;
-    for (const id of admitted) if (id !== me.id && id !== hostId && !peers.has(id)) signal.send({ type: 'hello', from: me.id, sid, name: me.name, to: id }).catch(() => {});
+    for (const id of admitted) if (id !== me.id && id !== hostId && !peers.has(id)) sayHi(id);
   }
 
   // ── الإذن بالدخول ───────────────────────────────────────
   function mayConnect(m) {
     const id = m.from;
+    if (isBanned(id)) { if (isHost) signal.send({ type: 'deny', from: me.id, to: id, why: 'kicked' }).catch(() => {}); return false; }
     if (isHost) {
-      if (!policy.wait || admitted.has(id)) { if (!admitted.has(id)) { admitted.add(id); savePolicy(); } return true; }
+      // من أُذن له من قبل (الجهاز نفسه) يعود بلا سؤال، ولو كانت المكالمة مقفلة
+      if (admitted.has(id)) return true;
+      if (policy.lock) { signal.send({ type: 'deny', from: me.id, to: id, why: 'locked' }).catch(() => {}); return false; }
+      if (!policy.wait) { admitted.add(id); savePolicy(); return true; }
       if (denied.has(id)) { signal.send({ type: 'deny', from: me.id, to: id }).catch(() => {}); return false; }
       if (m.type === 'hello') knock(id, m.name);
       return false;
     }
+    /*
+     * قبل أن يُعرف صاحب المكالمة: لا يتّصل المدعوون بعضهم ببعض، بل ينتظرونه (إلا إن أنشأ الرابط على أن يبدؤوا قبله). ومن
+     * خاطبني باسمي فقد أذنت له سياسة صاحبها: هو نفسه، أو عضو يعرفها.
+     */
+    if (!hostId) return openEarly || m.to === me.id;
     // غير صاحبها: لا يتّصل في غرفة الانتظار إلا بصاحبها وبمن أذن له
-    if (hostId && policy.wait && id !== hostId && !admitted.has(id)) return false;
-    return true;
+    if (id === hostId || admitted.has(id)) return true;
+    return !policy.wait && !policy.lock;
   }
   function knock(id, name) {
     if (!String(name || '').trim()) assignGuest(id); else unnumber(id);
@@ -412,10 +636,11 @@
     paintTitle();
   }
   // تنبيه صوتي قصير لصاحب المكالمة حين يطلب أحد الدخول
-  function chime() {
+  function chime(kind) {
+    if (P.sounds === false) return;
     try {
       const ac = new AudioContext(); const t = ac.currentTime;
-      for (const [f, at] of [[880, 0], [1175, 0.16]]) {
+      for (const [f, at] of kind === 'end' ? [[784, 0], [784, 0.22], [1047, 0.44]] : kind === 'soft' ? [[660, 0]] : [[880, 0], [1175, 0.16]]) {
         const o = ac.createOscillator(), g = ac.createGain();
         o.frequency.value = f; o.type = 'sine';
         g.gain.setValueAtTime(0.0001, t + at); g.gain.exponentialRampToValueAtTime(0.18, t + at + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + at + 0.28);
@@ -429,12 +654,12 @@
     admitted.add(id); savePolicy();
     signal.send({ type: 'admit', from: me.id, to: id }).catch(() => {});
     broadcast({ t: 'admit', id });
-    signal.send({ type: 'hello', from: me.id, sid, name: me.name, to: id }).catch(() => {});
+    sayHi(id);
   }
-  function deny(id) {
+  function deny(id, why) {
     const k = knocks.get(id); if (k) k.remove(); knocks.delete(id); layout(); paintTitle();
-    denied.add(id);
-    signal.send({ type: 'deny', from: me.id, to: id }).catch(() => {});
+    if (!why) denied.add(id);
+    signal.send({ type: 'deny', from: me.id, to: id, why }).catch(() => {});
   }
   function onKnockReply(m) {
     if (m.type === 'wait') {
@@ -447,34 +672,175 @@
       }
     }
     else if (m.type === 'admit') { if (knockState === 'waiting') toast(__('أذن لك صاحب المكالمة بالدخول.')); knockState = null; renderStatus(); layout(); }
-    else if (m.type === 'deny' && !peers.size) { leave('denied'); }
+    else if (m.type === 'deny' && ![...peers.values()].some((p) => p.dcOpen)) { leave(m.why === 'locked' ? 'locked' : m.why === 'kicked' ? 'kicked' : 'denied'); }
   }
-  function policyMsg() { return { t: 'policy', host: true, wait: policy.wait, chat: policy.chat, files: policy.files, title: policy.title || '', recAll: policy.recAll === true, recAllowed: (policy.recAllowed || []).slice(-50), admitted: [...admitted].slice(-200), guests: Object.fromEntries(guestNums) }; }
+  /** سياسة صاحب المكالمة لعضو (وأوّل مرّة معها إثبات أنه صاحبها، لهذا العضو وحده). */
+  function policyMsg(p) {
+    return { t: 'policy', host: true, proof: p && hostKey ? S.hostProof(hostKey, room, me.id, p.id) : undefined, wait: policy.wait, lock: policy.lock === true, chat: policy.chat, files: policy.files, react: policy.react !== false, tools: policy.tools === true, title: policy.title || '', recAll: policy.recAll === true, recAllowed: (policy.recAllowed || []).slice(-50), micAll: policy.micAll !== false, camAll: policy.camAll !== false, scrAll: policy.scrAll !== false, except: policy.except || {}, banned: (policy.banned || []).map((b) => b.id).slice(-100), admitted: [...admitted].slice(-200), guests: Object.fromEntries(guestNums) };
+  }
+  // ما منعه صاحب المكالمة عنّي يُغلق الآن؛ وما أذن به لا يُفتح وحده، بل يُخبَر العضو فيفتحه متى شاء
+  let wasMay = null;
+  function applyMine() {
+    if (!joined || isHost) return;
+    const now = Object.fromEntries(KINDS.map((k) => [k, may(me.id, k)]));
+    const said = [];
+    if (!now.mic && me.mic) { me.mic = false; said.push(BLOCKED.mic()); media.syncMic(); }
+    if (!now.cam && me.cam) { me.cam = false; said.push(BLOCKED.cam()); media.syncCam(); }
+    if (said.length) { saveMedia(); applyLocal(); }
+    if (!now.scr && screen) { stopScreen(); said.push(BLOCKED.scr()); }
+    if (wasMay) {
+      if (now.mic && !wasMay.mic) said.push(__('سمح لك صاحب المكالمة بالمايك. شغّله متى شئت.'));
+      if (now.cam && !wasMay.cam) said.push(__('سمح لك صاحب المكالمة بالكاميرا. شغّلها متى شئت.'));
+      if (now.scr && !wasMay.scr) said.push(__('سمح لك صاحب المكالمة بمشاركة الشاشة.'));
+    }
+    wasMay = now;
+    for (const [k, b] of [['mic', 'c-mic'], ['cam', 'c-cam'], ['scr', 'c-screen']]) $(b).classList.toggle('locked', !now[k]);
+    if (said.length) toast(said.join(' '), 4500);
+  }
+  // عند كل من يستقبل: عضو مُنع مايكه لا يُسمع، ومن مُنعت كاميرته أو شاشته لا تُعرض
+  function paintAllowed(p) {
+    if (!p.tile) return;
+    const v = p.tile.querySelector('video'), near = C.same(p.id);
+    v.muted = me.comp || !near || !may(p.id, 'mic');
+    p.tile.classList.toggle('away', !near);
+    p.tile.classList.toggle('cam-off', !p.state.cam || !may(p.id, p.state.scr ? 'scr' : 'cam'));
+    p.tile.classList.toggle('screen', !!p.state.scr && may(p.id, 'scr'));
+    const mi = p.tile.querySelector('.mi'), off = !p.state.comp && !(p.state.mic && may(p.id, 'mic'));
+    if (!!mi.firstChild !== off) mi.replaceChildren(...(off ? [ico('micoff')] : []));
+    paintHand(p.tile, p.state.hand);
+  }
+  /** علامة اليد المرفوعة على المربّع، بترتيب الرفع. */
+  function paintHand(tile, on) {
+    if (!tile) return;
+    let e = tile.querySelector('.hd');
+    if (!on) { if (e) e.remove(); return; }
+    const n = handOrder().indexOf(on) + 1;
+    if (!e) { e = h('div', { class: 'hd' }, '✋', h('b')); tile.appendChild(e); }
+    e.lastChild.textContent = handOrder().length > 1 ? String(n) : '';
+  }
+  const handOrder = () => [me.hand, ...[...peers.values()].map((p) => p.state.hand)].filter(Boolean).sort((a, b) => a - b);
+  function repaintHands() { for (const p of peers.values()) paintHand(p.tile, p.state.hand); paintHand(document.querySelector('.tile.me'), me.hand); $('pp-hand').hidden = !handOrder().length; }
+  $('c-hand').onclick = () => { setHand(me.hand ? 0 : Date.now()); };
+  function setHand(v) {
+    me.hand = v; $('c-hand').classList.toggle('on', !!v); $('c-hand').title = v ? __('إنزال اليد') : __('رفع اليد'); $('c-hand').setAttribute('aria-label', $('c-hand').title);
+    sendState(); repaintHands(); paintPeople();
+  }
+  $('h-hands').onclick = () => { broadcast({ t: 'hand-down' }); if (me.hand) setHand(0); };
+  // ── لوحة الأعضاء عند صاحب المكالمة ──
+  function setAll(kind, on) {
+    if (!isHost) return;
+    const ex = {};
+    for (const [id, ks] of Object.entries(policy.except || {})) { const r = ks.filter((k) => k !== kind); if (r.length) ex[id] = r; }
+    policy.except = ex;
+    setPolicy(kind + 'All', on);
+  }
+  function setOne(id, kind, on) {
+    if (!isHost || may(id, kind) === on) return;
+    const ex = { ...(policy.except || {}) };
+    const s = new Set(ex[id] || []);
+    if (s.has(kind)) s.delete(kind); else s.add(kind);
+    if (s.size) ex[id] = [...s]; else delete ex[id];
+    setPolicy('except', ex);
+  }
+  function kick(id) {
+    const p = peers.get(id);
+    if (!isHost || !p) return;
+    const nm = nameOf(p);
+    policy.banned = [...(policy.banned || []).filter((b) => b.id !== id), { id, name: nm }].slice(-100);
+    admitted.delete(id);
+    // والدخول المباشر بالرابط يعيده من تبويب آخر: يصير الدخول بإذن
+    const closed = !policy.wait;
+    policy.wait = true;
+    savePolicy();
+    if (signal) signal.send({ type: 'kick', from: me.id, to: id }).catch(() => {});
+    broadcast(policyMsg());
+    kickAsk = null;
+    // مهلة قصيرة كي تصل الرسالة إليه قبل إغلاق القناة
+    setTimeout(() => { dropPeer(id, true); applyPolicyUi(); }, 300);
+    sysMsg(__('أُخرج {0} من المكالمة.', nm));
+    toast(closed ? __('أُخرج {0}. صار الدخول بإذنك حتى لا يعود بالرابط.', nm) : __('أُخرج {0} من المكالمة.', nm), 4000);
+  }
+  function unban(id) { denied.delete(id); setPolicy('banned', (policy.banned || []).filter((b) => b.id !== id)); }
+  function muteAllNow() { if (!isHost) return; broadcast({ t: 'mute-now' }); toast(__('كُتم الجميع. يستطيع كلٌّ منهم أن يفتح مايكه.')); }
+  let kickAsk = null;
+  const LABELS = { mic: [() => __('إغلاق مايكه ومنعه من فتحه'), () => __('السماح له بالمايك')], cam: [() => __('إيقاف كاميرته ومنعه من تشغيلها'), () => __('السماح له بالكاميرا')], scr: [() => __('منعه من مشاركة الشاشة'), () => __('السماح له بمشاركة الشاشة')] };
+  /** لون ثابت لكل عضو من معرّفه. */
+  const hue = (id) => String(parseInt(String(id).slice(0, 6), 16) % 360);
+  const face = (id, n) => { const e = h('span', { class: 'av', text: initials(n) }); e.style.setProperty('--h', hue(id)); return e; };
+  /** لوحة الأعضاء: يراها الجميع، وأزرار التحكّم لصاحب المكالمة وحده. من رفع يده أوّلًا. */
+  function paintPeople() {
+    const n = peers.size + 1; $('pp-n').textContent = String(n); $('c-people').title = __('الأعضاء: {0}', n);
+    $('pp-hand').hidden = !handOrder().length;
+    if (ui.panel !== 'people') return;
+    const list = [...peers.values()].sort((a, b) => (a.state.hand || 1e15) - (b.state.hand || 1e15));
+    const mk = (cls, title, fn, i, k) => h('button', { type: 'button', class: cls, title, 'aria-label': title, 'data-k': k, on: { click: (e) => { e.stopPropagation(); fn(); } } }, ico(i));
+    const sub = (id, host, comp) => [host ? __('صاحب المكالمة') : '', comp ? __('جهاز مرافق') : '', tools.state.rooms ? tools.roomName(tools.roomOf(id)) : ''].filter(Boolean).join(' · ');
+    const nameBox = (n1, s1) => h('div', { class: 'mem-n' }, h('span', { dir: 'auto', text: n1 }), s1 ? h('small', { text: s1 }) : null);
+    const rows = [h('div', { class: 'mem me', 'data-id': me.id }, face(me.id, myName()), nameBox(myName() + ' ' + __('(أنت)'), sub(me.id, isHost, me.comp)), me.hand ? h('button', { type: 'button', class: 'mem-b hand', title: __('إنزال اليد'), text: '✋', on: { click: () => setHand(0) } }) : null, h('span', { class: 'st' + (me.mic ? '' : ' m') }, ico(me.mic ? 'mic' : 'micoff')))];
+    for (const p of list) {
+      const r = h('div', { class: 'mem', 'data-id': p.id }, face(p.id, p.name || guestNo(p.id) || nameOf(p)), nameBox(nameOf(p), sub(p.id, p.id === hostId, p.state.comp)));
+      if (p.state.hand) r.append(isHost ? h('button', { type: 'button', class: 'mem-b hand', title: __('إنزال يده'), 'data-k': 'hand', text: '✋', on: { click: () => sendTo(p, { t: 'hand-down' }) } }) : h('span', { class: 'hand', text: '✋' }));
+      if (!isHost) r.append(h('span', { class: 'st' + (p.state.mic && may(p.id, 'mic') ? '' : ' m') }, ico(p.state.mic && may(p.id, 'mic') ? 'mic' : 'micoff')));
+      else if (kickAsk === p.id) r.append(h('button', { type: 'button', class: 'btn mem-yes', text: __('أخرجه'), on: { click: () => kick(p.id) } }), h('button', { type: 'button', class: 'btn', text: __('إلغاء'), on: { click: () => { kickAsk = null; paintPeople(); } } }));
+      else {
+        for (const [k, i] of [['mic', 'mic'], ['cam', 'cam'], ['scr', 'screen']]) {
+          const on = may(p.id, k), live = on && (k === 'mic' ? p.state.mic : k === 'cam' ? p.state.cam && !p.state.scr : p.state.scr);
+          r.append(mk('mem-b' + (on ? '' : ' no') + (live ? ' live' : ''), LABELS[k][on ? 0 : 1](), () => setOne(p.id, k, !on), i, k));
+        }
+        r.append(mk('mem-b out', __('إخراجه من المكالمة'), () => { kickAsk = p.id; paintPeople(); }, 'x', 'out'));
+      }
+      rows.push(r);
+    }
+    if (!peers.size) rows.push(h('div', { class: 'hp-note', text: __('لا أحد غيرك في المكالمة بعد.') }));
+    if (isHost) for (const g of policy.banned || []) rows.push(h('div', { class: 'mem gone', 'data-id': g.id }, nameBox(__('{0} (أُخرج)', g.name || __('ضيف'))), h('button', { type: 'button', class: 'btn', title: __('يستطيع أن يطلب الدخول من جديد'), text: __('اسمح بعودته'), on: { click: () => unban(g.id) } })));
+    $('h-members').replaceChildren(...rows);
+    $('h-muteall').disabled = !peers.size; $('h-hands').hidden = !handOrder().length;
+  }
+  C.on('panel', (n) => { kickAsk = null; if (n === 'people') paintPeople(); if (n === 'host') applyPolicyUi(); if (n === 'chat') { $('unread').hidden = true; ui.paintMoreDot(); $('msg').focus(); flushSeen(); } });
+  $('c-people').onclick = $('c-members').onclick = () => ui.togglePanel('people');
+  $('c-host').onclick = () => ui.togglePanel('host');
+  $('c-tools').onclick = () => ui.togglePanel('tools');
+  for (const k of KINDS) $('h-' + k).onchange = () => setAll(k, $('h-' + k).checked);
+  $('h-muteall').onclick = (e) => { e.stopPropagation(); muteAllNow(); };
+
   function applyPolicyUi() {
+    applyMine();
+    for (const p of peers.values()) paintAllowed(p);
     const chatOff = !isHost && !policy.chat, filesOff = !isHost && !policy.files;
     $('msg').disabled = chatOff; $('send').disabled = chatOff;
     $('msg').placeholder = chatOff ? __('أغلق صاحب المكالمة المحادثة') : __('اكتب رسالة…');
     $('attach').disabled = filesOff;
     $('attach').title = filesOff ? __('أوقف صاحب المكالمة إرسال الملفات') : __('إرسال ملف');
+    $('c-react').disabled = !C.mayReact();
     // التسجيل بإذن صاحب المكالمة
     const recOk = canRecord();
-    $('c-rec').disabled = !recOk && !rec;
-    $('c-rec').title = rec ? __('إيقاف التسجيل وحفظه') : recOk ? __('تسجيل المكالمة') : __('التسجيل بإذن صاحب المكالمة');
+    $('c-rec').disabled = !recOk && !rec; $('c-rec').classList.toggle('on', !!rec);
+    $('c-rec').querySelector('b').textContent = rec ? __('إيقاف التسجيل وحفظه') : __('تسجيل المكالمة');
+    $('c-rec').querySelector('small').textContent = recOk ? __('فيديو MP4 على جهازك، ويُعلَم الجميع') : __('التسجيل بإذن صاحب المكالمة');
     if (rec && !recOk) { stopRec(); toast(__('أوقف صاحب المكالمة إذنك بالتسجيل، فحُفظ ما سُجّل.'), 4500); }
-    if (isHost) { paintRecList();
-      $('h-direct').checked = !policy.wait; $('h-chat').checked = policy.chat; $('h-files').checked = policy.files; if (document.activeElement !== $('h-title')) $('h-title').value = policy.title || ''; }
+    if (isHost) {
+      paintRecList(); paintPeople();
+      $('h-acc-ask').checked = policy.wait && !policy.lock; $('h-acc-open').checked = !policy.wait && !policy.lock; $('h-acc-lock').checked = policy.lock === true;
+      $('h-chat').checked = $('h-chat2').checked = policy.chat; $('h-files').checked = policy.files; $('h-react').checked = policy.react !== false; $('h-tools').checked = policy.tools === true;
+      for (const k of KINDS) $('h-' + k).checked = policy[k + 'All'] !== false;
+      if (document.activeElement !== $('h-title')) $('h-title').value = policy.title || '';
+    }
+    tools.changed();
+    C.emit('policy');
   }
-  // إعدادات صاحب المكالمة أثناءها
-  $('c-host').onclick = (e) => { e.stopPropagation(); $('host-pop').hidden = !$('host-pop').hidden; applyPolicyUi(); };
-  document.addEventListener('click', (e) => { if (!$('host-pop').hidden && !e.target.closest('#host-pop')) $('host-pop').hidden = true; });
   const setPolicy = (k, v) => {
     if (!isHost) return;
     policy[k] = v; savePolicy(); applyPolicyUi(); broadcast(policyMsg());
-    if (k === 'wait' && !v) for (const id of [...knocks.keys()]) admit(id);
+    if ((k === 'wait' || k === 'lock') && !policy.wait && !policy.lock) for (const id of [...knocks.keys()]) admit(id);
+    if (k === 'lock' && v) for (const id of [...knocks.keys()]) deny(id, 'locked');
   };
-  $('h-direct').onchange = () => setPolicy('wait', !$('h-direct').checked);
+  // من يدخل: بإذني، أو مباشرة بالرابط، أو لا أحد جديد
+  for (const [id, wait, lock] of [['ask', true, false], ['open', false, false], ['lock', true, true]]) $('h-acc-' + id).onchange = () => { if (!$('h-acc-' + id).checked) return; policy.wait = wait; setPolicy('lock', lock); };
   $('h-chat').onchange = () => setPolicy('chat', $('h-chat').checked);
+  $('h-chat2').onchange = () => setPolicy('chat', $('h-chat2').checked);
   $('h-files').onchange = () => setPolicy('files', $('h-files').checked);
+  $('h-react').onchange = () => setPolicy('react', $('h-react').checked);
+  $('h-tools').onchange = () => setPolicy('tools', $('h-tools').checked);
   function canRecord() { return isHost || policy.recAll === true || (policy.recAllowed || []).includes(me.id); }
   $('h-recall').onchange = () => setPolicy('recAll', $('h-recall').checked);
   // قائمة الحاضرين لصاحب المكالمة: يختار من يأذن له بالتسجيل
@@ -501,7 +867,7 @@
   }
   let titleT = 0;
   $('h-title').oninput = () => { clearTimeout(titleT); titleT = setTimeout(() => { setPolicy('title', cleanTitle($('h-title').value)); paintTitle(); }, 500); };
-  $('h-title').onkeydown = (e) => { if (e.key === 'Enter') { clearTimeout(titleT); setPolicy('title', cleanTitle($('h-title').value)); paintTitle(); $('host-pop').hidden = true; } };
+  $('h-title').onkeydown = (e) => { if (e.key === 'Enter') { clearTimeout(titleT); setPolicy('title', cleanTitle($('h-title').value)); paintTitle(); } };
 
   const early = new Map();   // مرشّحات من طرف لم ينشأ بعد
   function addCand(p, cand) {
@@ -602,33 +968,49 @@
   function makePeer(id) {
     // ?relay=1 (للتجربة): التمرير وحده من البداية، لاختبار خادم التمرير
     const pc = new RTCPeerConnection(FORCE_RELAY && turnIce ? { iceServers: [...iceServers(), ...turnIce], iceTransportPolicy: 'relay' } : { iceServers: iceServers() });
-    const p = { id, pc, born: Date.now(), relayTried: FORCE_RELAY && !!turnIce, polite: me.id > id, makingOffer: false, ignoreOffer: false, name: '', dc: null, dcOpen: false, tile: null, files: new Map(), state: { mic: true, cam: true }, cands: early.get(id) || [] };
+    const p = { id, pc, born: Date.now(), relayTried: FORCE_RELAY && !!turnIce, polite: me.id > id, makingOffer: false, ignoreOffer: false, name: '', dc: null, dcOpen: false, tile: null, files: new Map(), fx: false, fxSend: new Map(), fxRecv: new Map(), fxOut: null, fxIn: null, state: { mic: true, cam: true, hand: 0 }, stream: new MediaStream(), hostOk: false, cands: early.get(id) || [] };
     early.delete(id);
     peers.set(id, p); layout();
     p.dc = pc.createDataChannel('asoum', { negotiated: true, id: 0, ordered: true });
     p.dc.binaryType = 'arraybuffer';
     p.dc.bufferedAmountLowThreshold = 256 * 1024;
-    p.dc.onopen = () => { p.dcOpen = true; knockState = null; sendTo(p, { t: 'hi', name: me.name }); if (isHost) sendTo(p, policyMsg()); if (rec) sendTo(p, { t: 'rec', on: true }); sendTo(p, { t: 'state', mic: me.mic, cam: !audioOnly && (me.cam || !!screen), scr: !!screen && !audioOnly }); renderStatus(); applyQuality(); };
+    p.dc.onopen = () => {
+      p.dcOpen = true; knockState = null;
+      sendTo(p, { t: 'hi', name: me.name, fx: 1 });
+      if (isHost) sendTo(p, policyMsg(p));
+      if (rec) sendTo(p, { t: 'rec', on: true });
+      if (cc.keeping) sendTo(p, { t: 'txt', on: true });
+      sendTo(p, myState()); tools.hello(p);
+      renderStatus(); feed(p); applyQuality();
+    };
     p.dc.onclose = () => { p.dcOpen = false; };
     p.dc.onmessage = (ev) => onData(p, ev.data);
-    if (local) for (const t of local.getTracks()) pc.addTrack(t, local);
-    if (!local || !local.getVideoTracks().length) {
-      // لا كاميرا: نحجز مكان الصورة لنرسل الشاشة لاحقًا بلا إعادة تفاوض
-      try { p.videoTx = pc.addTransceiver('video', { direction: 'sendrecv' }); } catch { /* */ }
-    }
-    if (!local || !local.getAudioTracks().length) { try { pc.addTransceiver('audio', { direction: 'recvonly' }); } catch { /* */ } }
-    if (screen) { const st = screen.getVideoTracks()[0]; const s = videoSender(p); if (s && st) s.replaceTrack(st).catch(() => {}); }
+    /*
+     * قسم للصوت وقسم للصورة من أوّل عرض، ولو بلا مايك ولا كاميرا الآن: ما يُشغَّل أو يُبدَّل لاحقًا يوضع في قسمه بلا
+     * تفاوض جديد (feed). يصنعهما من يعرض أوّلًا، والآخر يستعملهما كما هما (onDesc).
+     */
+    if (!p.polite) for (const k of ['audio', 'video']) { try { pc.addTransceiver(k, { direction: 'sendrecv', streams: [local] }); } catch { /* */ } }
+    feed(p);
     pc.onnegotiationneeded = async () => {
       // العرض الأول من غير المهذّب وحده: تراجعُ المهذّب عن عرضه يترك أحيانًا جمع المرشّحات معلّقًا بلا مرشّح
       if (p.polite && !pc.remoteDescription) return;
       try {
         p.makingOffer = true;
         await pc.setLocalDescription();
-        signal.send({ type: 'desc', from: me.id, sid, to: id, desc: pc.localDescription.toJSON() }).catch(() => {});
+        sayDesc(id, pc.localDescription);
       } catch { /* */ } finally { p.makingOffer = false; }
     };
     pc.onicecandidate = ({ candidate }) => { if (candidate) p.nOut = (p.nOut || 0) + 1; if (candidate) signal.send({ type: 'cand', from: me.id, sid, to: id, cand: candidate.toJSON() }).catch(() => {}); };
-    pc.ontrack = (ev) => { const tile = ensureTile(p); const v = tile.querySelector('video'); if (v.srcObject !== ev.streams[0]) v.srcObject = ev.streams[0] || new MediaStream([ev.track]); if (rec) rec.addAudio(v.srcObject); };
+    pc.ontrack = (ev) => {
+      const t = ev.track;
+      const use = () => { for (const x of p.stream.getTracks()) if (x.kind === t.kind && x !== t) p.stream.removeTrack(x); if (!p.stream.getTracks().includes(t)) p.stream.addTrack(t); if (rec) rec.addAudio(p.stream); C.emit('tracks'); };
+      // عضو بنسخة أقدم قد يكون له أكثر من قسم من النوع نفسه: المستعمل ما يصل منه شيء
+      if (!p.stream.getTracks().some((x) => x.kind === t.kind)) use();
+      t.addEventListener('unmute', use);
+      const v = ensureTile(p).querySelector('video');
+      if (v.srcObject !== p.stream) v.srcObject = p.stream;
+      media.sink(v); paintAllowed(p);
+    };
     pc.onconnectionstatechange = () => {
       const s = pc.connectionState;
       if (s === 'failed') {
@@ -636,7 +1018,8 @@
         // المباشر فشل: التمرير احتياطًا (إن وُجد خادمه)، وإلا محاولة مباشرة أخرى
         useRelay(p, true).then((ok) => { if (!ok) { try { pc.restartIce(); } catch { /* */ } } }).catch(() => {});
       }
-      if (s === 'connected') { p.failed = false; checkRelayed(p); }
+      if (s === 'connected') { p.failed = false; p.lostAt = 0; checkRelayed(p); }
+      if ((s === 'disconnected' || s === 'failed') && p.dcOpen && !p.lostAt) p.lostAt = Date.now();
       if (s === 'closed') dropPeer(id);
       renderStatus();
       if (p.tile) p.tile.classList.toggle('weak', s !== 'connected');
@@ -656,8 +1039,10 @@
     await pc.setRemoteDescription(desc);
     flushCands(p);
     if (desc.type === 'offer') {
+      for (const x of pc.getTransceivers()) if (!x.stopped && x.direction === 'recvonly') { x.direction = 'sendrecv'; try { x.sender.setStreams(local); } catch { /* */ } }
+      await feed(p);
       await pc.setLocalDescription();
-      signal.send({ type: 'desc', from: me.id, sid, to: p.id, desc: pc.localDescription.toJSON() }).catch(() => {});
+      sayDesc(p.id, pc.localDescription);
     }
   }
 
@@ -679,23 +1064,37 @@
     if (n <= 5) return { maxBitrate: 1000000, maxFramerate: 24 };
     return { maxBitrate: 500000, maxFramerate: 20 };
   }
+  /** ما يُرسل من صورة الآن: الشاشة إن شوركت، وإلا الكاميرا بعد معالجتها. */
+  const videoOut = () => (screen ? screen.getVideoTracks()[0] : media.out('video')) || null;
+  /** يضع صوتي وصورتي في قسميهما عند عضو: لا شيء لمن في غرفة مصغّرة أخرى، ولا صورة في المكالمة الصوتية. */
+  function feed(p) {
+    const near = C.same(p.id);
+    const want = { audio: near && !me.comp ? media.out('audio') : null, video: near && !audioOnly ? videoOut() : null };
+    const jobs = [];
+    for (const k of ['audio', 'video']) {
+      const tx = p.pc.getTransceivers().find((x) => !x.stopped && x.receiver.track && x.receiver.track.kind === k);
+      if (tx && tx.sender.track !== want[k]) jobs.push(tx.sender.replaceTrack(want[k]).catch(() => {}));
+    }
+    return Promise.all(jobs);
+  }
+  function feedAll() { for (const p of peers.values()) feed(p); applyQuality(); }
+
   function applyQuality() {
     const n = peers.size;
     const wasAudio = audioOnly;
     audioOnly = n + 1 > MAX_VIDEO;
-    const vt = screen ? screen.getVideoTracks()[0] : (local && local.getVideoTracks()[0]) || null;
+    const vt = videoOut();
     let srcH = 0;
     try { srcH = (vt && vt.getSettings().height) || 0; } catch { /* */ }
     for (const p of peers.values()) {
       const sd = videoSender(p);
       if (sd) {
-        const want = audioOnly ? null : vt;
-        if (sd.track !== want) sd.replaceTrack(want).catch(() => {});
         try {
           const prm = sd.getParameters();
           if (prm.encodings && prm.encodings.length) {
             const e = prm.encodings[0];
             Object.assign(e, qualityFor(n, !!screen));
+            if (P.saver && e.maxBitrate) e.maxBitrate = Math.min(e.maxBitrate, screen ? 900000 : 350000);
             // دقّة على قدر مربّعه عند هذا الطرف (والشاشة كاملة ما لم يُعرض صغيرًا جدًّا)
             const wantH = p.wantH || 0;
             let scale = 1;
@@ -717,8 +1116,9 @@
     }
     if (audioOnly !== wasAudio) {
       toast(audioOnly ? __('أكثر من ثمانية في المكالمة: صارت صوتية لتبقى واضحة، وتعود الصورة حين يقلّ العدد.') : __('عادت الصورة.'), 4500);
-      broadcast({ t: 'state', mic: me.mic, cam: !audioOnly && (me.cam || !!screen), scr: !!screen && !audioOnly });
       document.body.classList.toggle('audio-only', audioOnly);
+      sendState(); for (const p of peers.values()) feed(p);
+      media.syncCam();        // الكاميرا تُغلق في المكالمة الصوتية، وتعود مع الصورة
     }
   }
   // ارتفاع مربّع كل طرف عندي بالبكسل الحقيقي (بدرجات): يُرسل إليه ليضبط دقّة ما يرسله لي
@@ -729,8 +1129,8 @@
       const v = p.tile.querySelector('video');
       const px = Math.round(((v && v.clientHeight) || 0) * (window.devicePixelRatio || 1));
       if (!px) continue;
-      const h = BUCKETS.find((b) => b >= px) || 2160;
-      if (h !== p.sentWant) { p.sentWant = h; sendTo(p, { t: 'want', h }); }
+      const want = Math.min(P.saver ? 360 : 2160, BUCKETS.find((b) => b >= px) || 2160);
+      if (want !== p.sentWant) { p.sentWant = want; sendTo(p, { t: 'want', h: want }); }
     }
   }
   let wantT = 0;
@@ -744,22 +1144,24 @@
     if (!p) return;
     peers.delete(id);
     try { p.pc.close(); } catch { /* */ }
+    closeLanes(p.fxOut); closeLanes(p.fxIn); p.fxRecv.clear();
     if (p.tile) p.tile.remove();
+    unseen.delete(id); for (const s of sent.values()) paintReceipt(s);
     if (p.hi && !quiet) sysMsg(__('غادر {0} المكالمة.', nameOf(p)));
-    layout(); renderStatus(); applyQuality(); paintRec(); if (isHost && !$('host-pop').hidden) paintRecList();
+    layout(); renderStatus(); applyQuality(); paintRec(); repaintHands(); paintPeople(); if (isHost && ui.panel === 'host') paintRecList();
+    if (speaker === id) speaker = '';
+    C.emit('peers');
   }
 
   // ── المربّعات ───────────────────────────────────────────
   function tileEl(cls) {
-    const d = document.createElement('div');
-    d.className = 'tile ' + cls;
-    d.innerHTML = '<video autoplay playsinline></video><div class="avatar"></div><div class="tag"><span class="nm"></span><span class="mi"></span></div>';
+    const v = document.createElement('video'); v.autoplay = true; v.playsInline = true;
+    const d = h('div', { class: 'tile ' + cls }, v, h('div', { class: 'avatar' }, h('b')), h('div', { class: 'tag' }, h('span', { class: 'nm', dir: 'auto' }), h('span', { class: 'mi' })), h('button', { type: 'button', class: 'pinb', title: __('تثبيت أو إلغاء التثبيت'), 'aria-label': __('تثبيت أو إلغاء التثبيت'), on: { click: (e) => { e.stopPropagation(); ui.pinTile(d); }, dblclick: (e) => e.stopPropagation() } }, ico('pin')));
     return d;
   }
-  const MUTED_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0"/><path d="M12 17.5V21"/><path d="M4 4l16 16"/></svg>';
   // أرقام الضيوف بلا اسم: يعطيها صاحب المكالمة بالترتيب، ويرسلها إلى الجميع فيراها كلٌّ بالرقم نفسه
   const guestNums = new Map();
-  if (isHost) { try { for (const [k, v] of Object.entries(JSON.parse(ss.get('asoumTalkGuests:' + room) || '{}'))) if (/^[0-9a-f]{16}$/.test(k) && Number(v) > 0) guestNums.set(k, Number(v)); } catch { /* */ } }
+  if (isHost) { try { for (const [k, v] of Object.entries(oldGuests)) if (/^[0-9a-f]{16}$/.test(k) && Number(v) > 0) guestNums.set(k, Number(v)); } catch { /* */ } }
   const guestNo = (id) => (guestNums.has(id) ? String(guestNums.get(id)) : '');
   function nameOf(p) { return p.name || (p.id === hostId ? __('صاحب المكالمة') : guestNums.has(p.id) ? __('ضيف {0}', guestNums.get(p.id)) : __('ضيف')); }
   function myName() { return me.name || (isHost ? __('صاحب المكالمة') : guestNums.has(me.id) ? __('ضيف {0}', guestNums.get(me.id)) : __('ضيف')); }
@@ -774,14 +1176,14 @@
   function unnumber(id) {
     if (!isHost || !guestNums.has(id)) return;
     guestNums.delete(id);
-    ss.set('asoumTalkGuests:' + room, JSON.stringify(Object.fromEntries(guestNums)));
+    savePolicy();
     broadcast({ t: 'guests', map: Object.fromEntries(guestNums) });
     repaintNames();
   }
   function assignGuest(id) {
     if (!isHost || guestNums.has(id)) return;
     guestNums.set(id, Math.max(0, ...guestNums.values()) + 1);
-    ss.set('asoumTalkGuests:' + room, JSON.stringify(Object.fromEntries(guestNums)));
+    savePolicy();
     broadcast({ t: 'guests', map: Object.fromEntries(guestNums) });
     repaintNames();
   }
@@ -792,12 +1194,13 @@
   function initials(n) { const s = String(n || '').trim(); return s ? s.slice(0, 1).toUpperCase() : '?'; }
   function addMyTile() {
     let t = document.querySelector('.tile.me');
-    if (!t) { t = tileEl('me'); $('grid').prepend(t); }
-    const v = t.querySelector('video'); v.muted = true; v.srcObject = screen || local;
+    if (!t) { t = tileEl('me'); t.querySelector('.avatar').style.setProperty('--h', hue(me.id)); $('grid').prepend(t); }
+    const v = t.querySelector('video'), src = screen || local; v.muted = true; if (v.srcObject !== src) v.srcObject = src;
     t.querySelector('.nm').textContent = myName() + ' ' + __('(أنت)');
-    t.querySelector('.avatar').textContent = initials(me.name || guestNo(me.id) || myName());
-    t.classList.toggle('mirror', !screen);
+    t.querySelector('.avatar b').textContent = initials(me.name || guestNo(me.id) || myName());
+    t.classList.toggle('mirror', !screen && P.mirror !== false);
     t.classList.toggle('screen', !!screen);
+    paintHand(t, me.hand);
     layout(); applyLocal();
   }
   // نقرة مزدوجة على أيّ مربّع: ملء الشاشة، ونقرة مزدوجة أخرى تعيده
@@ -807,9 +1210,9 @@
   });
   function ensureTile(p) {
     if (p.tile) return p.tile;
-    p.tile = tileEl('peer weak');
+    p.tile = tileEl('peer weak'); p.tile.dataset.id = p.id; p.tile.querySelector('.avatar').style.setProperty('--h', hue(p.id));
     p.tile.querySelector('.nm').textContent = __('يتّصل…');
-    p.tile.querySelector('.avatar').textContent = '…';
+    p.tile.querySelector('.avatar b').textContent = '…';
     $('grid').appendChild(p.tile);
     layout();
     return p.tile;
@@ -817,38 +1220,37 @@
   function paintPeer(p) {
     if (!p.tile) return;
     p.tile.querySelector('.nm').textContent = nameOf(p);
-    p.tile.querySelector('.avatar').textContent = initials(p.name || guestNo(p.id) || nameOf(p));
-    p.tile.querySelector('.mi').innerHTML = p.state.mic ? '' : MUTED_SVG;
-    p.tile.classList.toggle('cam-off', !p.state.cam);
-    p.tile.classList.toggle('screen', !!p.state.scr);
+    p.tile.querySelector('.avatar b').textContent = initials(p.name || guestNo(p.id) || nameOf(p));
+    paintAllowed(p);
     layout();
   }
   function layout() {
-    const n = $('grid').children.length;
-    $('grid').dataset.n = String(n);
-    // من يشارك شاشته: تُعرض كاملة (بلا قصّ) وتأخذ المساحة الكبرى
-    $('grid').classList.toggle('has-screen', !!$('grid').querySelector('.tile.screen'));
-    $('waiting').hidden = waitDismissed || peers.size > 0;
-    reportSoon();
-    // ضيف ينتظر الإذن: البطاقة تقول ذلك بدل «أرسل رابط الدعوة»
-    const asking = knockState === 'waiting';
-    $('waiting').querySelector('.w-t').textContent = asking ? (policy.title ? __('طلبت الدخول إلى «{0}»', policy.title) : __('طلبت الدخول')) : __('بانتظار انضمام غيرك…');
-    $('waiting').querySelector('.w-s').textContent = asking ? __('بانتظار أن يأذن لك صاحب المكالمة.') : __('أرسل رابط الدعوة لمن تريد محادثته.');
+    if (!joined) return;
+    ui.arrange(); reportSoon();
+    const w = $('waiting');
+    w.hidden = waitDismissed || peers.size > 0;
+    // ضيف ينتظر: إذن صاحب المكالمة، أو وصوله
+    const asking = knockState === 'waiting', early1 = !isHost && !hostId && !openEarly;
+    w.querySelector('.w-t').textContent = asking ? (policy.title ? __('طلبت الدخول إلى «{0}»', policy.title) : __('طلبت الدخول')) : early1 ? __('بانتظار صاحب المكالمة…') : __('بانتظار انضمام غيرك…');
+    w.querySelector('.w-s').textContent = asking ? __('بانتظار أن يأذن لك صاحب المكالمة.') : early1 ? __('تبدأ المكالمة حين يدخل ويأذن لك. ابقَ هنا.') : isHost ? __('أرسل رابط الدعوة لمن تريد محادثته.') : '';
     $('copy2').hidden = asking || !isHost;
-    if (!isHost && !asking) $('waiting').querySelector('.w-s').textContent = '';
-    if (asking) $('waiting').hidden = false;
-    if (knocks.size) $('waiting').hidden = true;   // صاحب المكالمة أمامه طلب دخول: البطاقة لا تزاحمه
+    if (asking) w.hidden = false;
+    if (knocks.size) w.hidden = true;   // صاحب المكالمة أمامه طلب دخول: البطاقة لا تزاحمه
   }
+  C.on('arranged', () => reportSoon());
 
   function renderStatus() {
     if (!joined) return;
     const list = [...peers.values()];
     const live = list.filter((p) => p.pc.connectionState === 'connected').length;
     let s;
+    let bad = false;
     if (relayState.open === 0) s = __('يتّصل بمرحِّلات التعارف…');
+    else if (!list.length && !isHost && !hostId && !openEarly && knockState !== 'waiting') s = __('بانتظار صاحب المكالمة…');
     else if (!list.length && knockState === 'waiting') s = __('بانتظار إذن صاحب المكالمة بالدخول…');
     else if (!list.length) s = __('بانتظار الآخرين (المرحِّلات: {0} من {1})', relayState.open, relayState.total);
     else if (list.some((p) => p.failed)) {
+      bad = true;
       // سبب الفشل على قدر ما يُعرف من المرشّحات: أيّ الشبكتين لم تكشف عنوانها العام، أو أن كلتيهما تمنعان المباشر
       const f = list.find((p) => p.failed);
       const d = f && f.diag;
@@ -861,17 +1263,36 @@
     else if (live < list.length) s = __('يتّصل مباشرة…');
     else s = live === 1 ? __('متّصل بطرف واحد') : __('متّصل بـ {0} أطراف', live);
     if (live && list.some((p) => p.relayed)) s += ' · ' + (list.some((p) => p.relayed && p.relayTls) ? __('بعضه عبر التمرير المشفّر على المنفذ 443') : __('بعضه عبر خادم تمرير (مشفّر)'));
-    $('status').textContent = s;
+    $('status').textContent = s; $('status').title = s; $('status').classList.toggle('bad', bad);
   }
+  function paintClock() { const d = new Date(); let c; try { c = d.toLocaleTimeString(window.__L || undefined, { hour: 'numeric', minute: '2-digit' }); } catch { c = d.toTimeString().slice(0, 5); } if ($('clock').textContent !== c) $('clock').textContent = c; const m = Math.floor((Date.now() - t0Call) / 60000); $('clock').title = __('مدّة المكالمة: {0}', tools.clock(m * 60000)); }
+  setInterval(() => { if (joined) paintClock(); }, 5000);
+  // من يتكلّم الآن: إطار أخضر على مربّعه، وتتبعه طرق العرض
+  setInterval(() => {
+    if (!joined) return;
+    const now = Date.now(); let top = null;
+    for (const p of peers.values()) {
+      let l = 0; try { const r = p.pc.getReceivers().find((x) => x.track && x.track.kind === 'audio' && p.stream.getTracks().includes(x.track)); const src = r && r.getSynchronizationSources()[0]; l = (src && src.audioLevel) || 0; } catch { l = 0; }
+      if (l > 0.02 && p.state.mic && C.same(p.id) && may(p.id, 'mic')) { p.spoke = now; if (!top || l > top.l) top = { p, l }; }
+      if (p.tile) p.tile.classList.toggle('speaking', now - (p.spoke || 0) < 700);
+    }
+    const mine = document.querySelector('.tile.me'); if (mine) { if (media.level() > 0.09) me.spoke = now; mine.classList.toggle('speaking', me.mic && now - (me.spoke || 0) < 700); }
+    if (top && top.p.id !== speaker && (!speaker || !peers.has(speaker) || now - (peers.get(speaker).spoke || 0) > 1200)) { speaker = top.p.id; if (/^(spot|side)$/.test(P.layout || '')) ui.arrange(); }
+  }, 250);
 
   // ── قناة البيانات: الاسم والحالة والمحادثة والملفات ─────
   function sendTo(p, obj) { if (p.dcOpen) { try { p.dc.send(JSON.stringify(obj)); } catch { /* */ } } }
   function broadcast(obj) { for (const p of peers.values()) sendTo(p, obj); }
+  /** لمن في غرفتي المصغّرة وحدهم (وكلهم إن لم تُقسَّم المكالمة). */
+  const nearby = () => [...peers.values()].filter((p) => p.dcOpen && C.same(p.id));
+  const noOne = () => (tools.state.rooms && peers.size ? __('لا أحد معك في هذه الغرفة.') : __('لا أحد في المكالمة بعد.'));
+  function castRoom(obj) { for (const p of nearby()) sendTo(p, obj); }
 
+  const was = new Set();      // من دخل المكالمة من قبل: «عاد» لا «انضمّ»
   function onData(p, data) {
     if (data instanceof ArrayBuffer) {
       const f = p.files.get(p.curFile);
-      if (!f) return;
+      if (!f) { onFrame(p, data); return; }
       f.parts.push(data); f.got += data.byteLength;
       if (f.got > f.size + CHUNK) { p.files.delete(p.curFile); return; }
       if (f.bar) f.bar.style.width = Math.min(100, Math.round(f.got * 100 / Math.max(1, f.size))) + '%';
@@ -880,36 +1301,59 @@
     let m;
     try { m = JSON.parse(data); } catch { return; }
     if (!m || typeof m !== 'object') return;
+    if (tools.onData(p, m)) return;
     if (m.t === 'hi') {
-      const first = !p.hi;
+      const first = !p.hi, back = was.has(p.id); was.add(p.id);
       p.hi = true;
+      p.fx = m.fx === 1;
       p.name = String(m.name || '').trim().slice(0, 40);
       // بلا اسم: صاحب المكالمة يعطيه رقمًا (ضيف ١، ضيف ٢…) يراه الجميع؛ وباسمه: لا رقم له
       if (!p.name && isHost && !guestNums.has(p.id)) assignGuest(p.id);
       else if (p.name) unnumber(p.id);
       paintPeer(p);
-      if (first) sysMsg(__('انضمّ {0}.', nameOf(p)));
-      if (isHost && !$('host-pop').hidden) paintRecList();
+      if (first) sysMsg(back ? __('عاد {0}.', nameOf(p)) : __('انضمّ {0}.', nameOf(p)));
+      paintPeople(); if (isHost && ui.panel === 'host') paintRecList();
+      if (first) C.emit('peers');
     } else if (m.t === 'who') {
-      sendTo(p, { t: 'hi', name: me.name });
+      sendTo(p, { t: 'hi', name: me.name, fx: 1 });
     } else if (m.t === 'state') {
       // حالة وصلت قبل الاسم: يُطلب الاسم (رسالة «hi» ضاعت أو تأخّرت)
       if (!p.hi && !p.askedWho) { p.askedWho = true; sendTo(p, { t: 'who' }); }
-      p.state = { mic: m.mic !== false, cam: m.cam !== false, scr: m.scr === true };
-      paintPeer(p);
+      const hand = Number(m.hand) > 0 ? Math.min(Date.now() + 60000, Number(m.hand)) : 0, up = hand && !p.state.hand;
+      p.state = { mic: m.mic !== false, cam: m.cam !== false, scr: m.scr === true, hand, comp: m.comp === true };
+      paintPeer(p); repaintHands(); paintPeople();
+      if (up) { toast(__('رفع {0} يده.', nameOf(p)), 4000, { label: __('الأعضاء'), on: () => ui.showPanel('people') }); if (isHost) chime('soft'); }
+      C.emit('peers');
     } else if (m.t === 'policy' && m.host === true) {
-      if (isHost || (hostId && hostId !== p.id)) return;
-      hostId = p.id;
-      policy = { wait: m.wait !== false, chat: m.chat !== false, files: m.files !== false, title: cleanTitle(m.title), recAll: m.recAll === true, recAllowed: (Array.isArray(m.recAllowed) ? m.recAllowed : []).filter((x) => /^[0-9a-f]{16}$/.test(x)) };
+      if (isHost) return;
+      // إثباته أنه صاحب المكالمة: توقيع لا يصنعه إلا عصوم الذي أنشأ الرابط. ومن أثبت يحلّ محلّ من ادّعى أو غاب
+      if (!p.hostOk && m.proof) p.hostOk = S.checkHost(room, p.id, me.id, m.proof);
+      if (!p.hostOk && (hostSure || (hostId && hostId !== p.id))) return;
+      if (hostId !== p.id) { const old = peers.get(hostId); hostId = p.id; if (old) paintPeer(old); }
+      if (p.hostOk) hostSure = true;
+      policy = { wait: m.wait !== false, lock: m.lock === true, react: m.react !== false, tools: m.tools === true, chat: m.chat !== false, files: m.files !== false, title: cleanTitle(m.title), recAll: m.recAll === true, recAllowed: (Array.isArray(m.recAllowed) ? m.recAllowed : []).filter((x) => /^[0-9a-f]{16}$/.test(x)),
+        micAll: m.micAll !== false, camAll: m.camAll !== false, scrAll: m.scrAll !== false,
+        except: Object.fromEntries(Object.entries(m.except && typeof m.except === 'object' ? m.except : {}).filter(([k, v]) => isId(k) && Array.isArray(v)).slice(0, 100).map(([k, v]) => [k, v.filter((x) => KINDS.includes(x))])),
+        banned: (Array.isArray(m.banned) ? m.banned : []).filter(isId).slice(0, 100).map((id) => ({ id })) };
+      if (isBanned(me.id)) { leave('kicked'); return; }
+      for (const b of policy.banned) { const q = peers.get(b.id); if (q) { sysMsg(__('أُخرج {0} من المكالمة.', nameOf(q))); dropPeer(b.id, true); } }
       takeGuests(m.guests);
-      paintTitle();
+      paintTitle(); paintPeer(p); layout();
       admitted = new Set((Array.isArray(m.admitted) ? m.admitted : []).filter((x) => /^[0-9a-f]{16}$/.test(x)));
       applyPolicyUi();
       meetAdmitted();
     } else if (m.t === 'admit' && p.id === hostId && /^[0-9a-f]{16}$/.test(m.id || '')) {
       // صاحب المكالمة أذن لطرف جديد: نتّصل به
       admitted.add(m.id);
-      if (m.id !== me.id && !peers.has(m.id) && signal) signal.send({ type: 'hello', from: me.id, sid, name: me.name, to: m.id }).catch(() => {});
+      if (m.id !== me.id && !peers.has(m.id)) sayHi(m.id);
+    } else if (m.t === 'mute-now' && p.id === hostId) {
+      if (me.mic) { me.mic = false; saveMedia(); media.syncMic(); toast(__('كتم صاحب المكالمة الجميع. افتح مايكك حين تريد الكلام.'), 4500); }
+    } else if (m.t === 'hand-down' && p.id === hostId) {
+      if (me.hand) { setHand(0); toast(__('أنزل صاحب المكالمة يدك.')); }
+    } else if (m.t === 'bye') {
+      dropPeer(p.id);
+    } else if (m.t === 'react') {
+      if (policy.react !== false || p.id === hostId) ui.fly(String(m.e || ''), nameOf(p), p.tile);
     } else if (m.t === 'guests' && p.id === hostId) {
       takeGuests(m.map);
     } else if (m.t === 'want') {
@@ -918,14 +1362,21 @@
     } else if (m.t === 'chat') {
       if (!fromAllowed(p, 'chat')) return;
       addMsg(nameOf(p), String(m.text || '').slice(0, 2000), false, msgKey(p.id, m.id));
+      gotIt(p, m.id);
+    } else if (m.t === 'got' || m.t === 'seen') {
+      takeReceipt(p, m);
     } else if (m.t === 'chat-del') {
       // حذف رسالة من عند الجميع: صاحبها يحذفها، أو صاحب المكالمة
       const owner = String(m.owner || p.id);
       if (owner !== p.id && p.id !== hostId) return;
       delMsg(msgKey(owner, m.id));
+    } else if (m.t === 'txt') {
+      const old = !!p.txt; p.txt = m.on === true;
+      if (old !== p.txt) { sysMsg(p.txt ? __('يُحفظ نصّ المكالمة عند {0}.', nameOf(p)) : __('توقّف حفظ نصّ المكالمة عند {0}.', nameOf(p))); if (p.txt) toast(__('يُحفظ نصّ المكالمة عند {0}.', nameOf(p)), 5000); }
+      paintRec();
     } else if (m.t === 'rec') {
-      const was = !!p.rec; p.rec = m.on === true;
-      if (was !== p.rec) sysMsg(p.rec ? __('بدأ {0} تسجيل المكالمة.', nameOf(p)) : __('أوقف {0} تسجيل المكالمة.', nameOf(p)));
+      const old = !!p.rec; p.rec = m.on === true;
+      if (old !== p.rec) sysMsg(p.rec ? __('بدأ {0} تسجيل المكالمة.', nameOf(p)) : __('أوقف {0} تسجيل المكالمة.', nameOf(p)));
       paintRec();
     } else if (m.t === 'file') {
       if (!fromAllowed(p, 'files')) return;
@@ -933,21 +1384,90 @@
       if (size < 0 || size > MAX_FILE) return;
       const f = { name: String(m.name || 'file').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').slice(0, 120), size, type: String(m.mime || 'application/octet-stream').slice(0, 100), parts: [], got: 0 };
       f.bar = fileMsg(nameOf(p), f, false, msgKey(p.id, m.id));
+      if (Number.isInteger(m.fx) && m.fx >= 0 && m.fx <= 0xffffffff && size > 0) {
+        Object.assign(f, { id: m.id, n: m.fx, segs: new Array(Math.ceil(size / SEG)), nseg: 0, open: new Map() });
+        p.fxRecv.set(m.fx, f); p.curFile = null;
+        sendTo(p, { t: 'fx-go', n: m.fx });
+        return;
+      }
       p.files.set(m.id, f); p.curFile = m.id;
+    } else if (m.t === 'fx') {
+      onFx(p, m);
+    } else if (m.t === 'fx-go') {
+      const x = p.fxSend.get(m.n); if (x) x.ready();
+    } else if (m.t === 'fx-ok') {
+      const x = p.fxSend.get(m.n); if (x) x.conf(Number(m.i));
     } else if (m.t === 'file-end') {
       const f = p.files.get(m.id);
-      p.files.delete(m.id);
+      p.files.delete(m.id); p.curFile = null;
       if (!f) return;
-      const blob = new Blob(f.parts, { type: 'application/octet-stream' });
-      const holder = f.bar.closest('.msg');
-      if (!holder || holder.classList.contains('deleted')) return;
-      const a = holder.querySelector('a.dl');
-      a.href = URL.createObjectURL(blob); a.download = f.name; a.hidden = false;
-      f.bar.parentElement.hidden = true;
+      finishFile(p, m.id, f, f.parts);
     }
   }
 
   // ── المحادثة ─────────────────────────────────────────────
+  /*
+   * علامتا الوصول والقراءة (2.0.41): ✓ أُرسلت، ✓✓ وصلت إلى الجميع، ✓✓ ملوّنة قرأها الجميع. ونقرة العلامة تُظهر الأسماء.
+   * «وصلت»: وصل نصّها (أو اكتمل ملفّها) إلى صفحة العضو. «قُرئت»: ظهرت والمحادثة مفتوحة أمامه.
+   */
+  const RID = /^[0-9a-z]{4,12}$/;
+  const sent = new Map();     // رقم رسالتي ← { to: المعرّف ← الاسم، got، seen، el }
+  const unseen = new Map();   // العضو ← أرقام رسائله التي وصلت ولم تُقرأ
+  const chatOpen = () => ui.panel === 'chat' && document.visibilityState === 'visible';
+  function gotIt(p, id) {
+    if (!RID.test(String(id || ''))) return;
+    sendTo(p, { t: 'got', id });
+    const q = unseen.get(p.id) || []; q.push(id); unseen.set(p.id, q.slice(-500));
+    flushSeen();
+  }
+  function flushSeen() {
+    if (!joined || !chatOpen()) return;
+    for (const [pid, ids] of unseen) { const p = peers.get(pid); if (p && p.dcOpen && ids.length) { sendTo(p, { t: 'seen', ids }); unseen.delete(pid); } }
+  }
+  document.addEventListener('visibilitychange', flushSeen);
+  function takeReceipt(p, m) {
+    for (const id of m.t === 'got' ? [m.id] : (Array.isArray(m.ids) ? m.ids.slice(0, 500) : [])) {
+      const s = sent.get(String(id));
+      if (!s || !s.to.has(p.id)) continue;
+      s.got.add(p.id); if (m.t === 'seen') s.seen.add(p.id);
+      if (p.name) s.to.set(p.id, p.name);
+      paintReceipt(s);
+    }
+  }
+  const tickSvg = (two) => `<svg viewBox="0 0 ${two ? 20 : 14} 12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 6.5 5 10l7-8"/>${two ? '<path d="m9 9 1 1 7-8"/>' : ''}</svg>`;
+  function paintReceipt(s) {
+    // من غادر قبل أن تصله لا يُنتظر
+    const ids = [...s.to.keys()].filter((id) => peers.has(id) || s.got.has(id));
+    const got = ids.length > 0 && ids.every((id) => s.got.has(id));
+    const seen = got && ids.every((id) => s.seen.has(id) || !peers.has(id)) && ids.some((id) => s.seen.has(id));
+    const b = s.el;
+    b.innerHTML = tickSvg(got);
+    b.classList.toggle('seen', seen);
+    b.dataset.st = seen ? 'seen' : got ? 'got' : 'sent';
+    const sep = document.documentElement.dir === 'rtl' ? '، ' : ', ';
+    const names = (f) => ids.filter(f).map((id) => s.to.get(id)).join(sep);
+    const rows = [];
+    const r = names((id) => s.seen.has(id)), g = names((id) => s.got.has(id) && !s.seen.has(id)), w = names((id) => !s.got.has(id));
+    if (r) rows.push(__('قرأها: {0}', r));
+    if (g) rows.push(__('وصلت إلى: {0}', g));
+    if (w || !rows.length) rows.push(w ? __('لم تصل بعد إلى: {0}', w) : __('أُرسلت'));
+    b.title = rows.join('\n');
+    b.setAttribute('aria-label', rows.join('. '));
+    if (s.info) s.info.textContent = rows.join('\n');
+  }
+  function trackSent(id, d, targets) {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'rcpt';
+    const s = { to: new Map(targets.map((p) => [p.id, nameOf(p)])), got: new Set(), seen: new Set(), el: b, info: null };
+    b.onclick = () => {
+      if (s.info) { s.info.remove(); s.info = null; return; }
+      s.info = document.createElement('div'); s.info.className = 'rcpt-info'; s.info.dir = 'auto'; d.appendChild(s.info);
+      paintReceipt(s); s.info.scrollIntoView({ block: 'nearest' });
+    };
+    d.querySelector('.who').appendChild(b);
+    sent.set(id, s);
+    if (sent.size > 500) sent.delete(sent.keys().next().value);
+    paintReceipt(s);
+  }
   function bubble(who, mine) {
     const d = document.createElement('div');
     d.className = 'msg' + (mine ? ' mine' : '');
@@ -960,7 +1480,7 @@
     w.append(wn, tm);
     d.appendChild(w);
     $('msgs').appendChild(d);
-    if ($('side').hidden && !mine) $('unread').hidden = false;
+    if (ui.panel !== 'chat' && !mine) { $('unread').hidden = false; ui.paintMoreDot(); }
     return d;
   }
   // مفتاح الرسالة: صاحبها ورقمها (للحذف من عند الجميع)
@@ -972,20 +1492,17 @@
   }
   function addDel(d, key, mine) {
     if (!key || !(mine || isHost)) return;
-    const x = document.createElement('button');
-    x.type = 'button'; x.className = 'del'; x.title = mine ? __('حذف من عند الجميع') : __('حذف هذه الرسالة من عند الجميع'); x.textContent = '×';
-    x.onclick = () => {
-      const [owner, id] = key.split(':');
-      broadcast({ t: 'chat-del', owner, id });
-      delMsg(key);
-    };
-    d.appendChild(x);
+    const [owner, id] = key.split(':');
+    d.appendChild(h('div', { class: 'act' },
+      isHost ? h('button', { type: 'button', class: 'pn', title: __('تثبيت الرسالة أعلى المحادثة'), 'aria-label': __('تثبيت الرسالة أعلى المحادثة'), on: { click: () => { const t = d.querySelector('.txt') || d.querySelector('.fn'); if (t) tools.pin(owner === me.id ? myName() : d.querySelector('.who span').textContent, t.textContent, key); } } }, ico('pin')) : null,
+      h('button', { type: 'button', class: 'del', title: mine ? __('حذف من عند الجميع') : __('حذف هذه الرسالة من عند الجميع'), 'aria-label': __('حذف من عند الجميع'), text: '×', on: { click: () => { broadcast({ t: 'chat-del', owner, id }); delMsg(key); } } })));
   }
   function delMsg(key) {
     if (!key) return;
     const d = $('msgs').querySelector(`.msg[data-key="${CSS.escape(key)}"]`);
     if (!d || d.classList.contains('deleted')) return;
-    d.classList.add('deleted');
+    d.classList.add('deleted'); freeMedia(d); tools.unpinIf(key);
+    if (viewOf === d) closeViewer();
     for (const a of d.querySelectorAll('a.dl')) { try { if (a.href && a.href.startsWith('blob:')) URL.revokeObjectURL(a.href); } catch { /* */ } }
     for (const el of [...d.children]) if (!el.classList.contains('who')) el.remove();
     const t = document.createElement('div'); t.className = 'txt gone'; t.textContent = __('حُذفت هذه الرسالة');
@@ -998,6 +1515,7 @@
     d.appendChild(b);
     addDel(d, key, mine);
     $('msgs').scrollTop = $('msgs').scrollHeight;
+    return d;
   }
   function sysMsg(text) {
     const d = document.createElement('div'); d.className = 'sys'; d.textContent = text;
@@ -1017,17 +1535,57 @@
     $('msgs').scrollTop = $('msgs').scrollHeight;
     return bar;
   }
-  $('c-chat').onclick = () => { $('side').hidden = !$('side').hidden; $('unread').hidden = true; if (!$('side').hidden) $('msg').focus(); };
-  $('side-x').onclick = () => { $('side').hidden = true; };
+  /*
+   * الصور والفيديو تُعرض داخل المحادثة (2.0.41) من ذاكرة الصفحة، ولا يُكتب على الجهاز شيء إلا بنقرة «حفظ الملف».
+   * أنواع معروفة وحدها؛ وما لا يُفتح (تالف، أو ترميز غير مدعوم) يبقى ملفًا عاديًّا.
+   */
+  const MEDIA = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', bmp: 'image/bmp', mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/mp4', webm: 'video/webm' };
+  const mediaType = (name, mime) => {
+    const ext = MEDIA[(/\.([a-z0-9]{2,5})$/i.exec(name) || [])[1]?.toLowerCase()];
+    if (ext) return ext;
+    const t = String(mime || '').toLowerCase().split(';')[0];
+    return Object.values(MEDIA).includes(t) ? t : '';
+  };
+  function showMedia(d, blob, name, mime) {
+    const type = mediaType(name, mime);
+    const box = d && d.querySelector('.file');
+    if (!type || !box || !blob.size) return;
+    const url = URL.createObjectURL(blob.slice(0, blob.size, type));
+    const vid = type.startsWith('video/');
+    const m = document.createElement(vid ? 'video' : 'img');
+    m.className = 'media'; m.dataset.url = url;
+    const stick = () => { const b = $('msgs'); if (b.scrollHeight - b.scrollTop - b.clientHeight < 420) b.scrollTop = b.scrollHeight; };
+    m.addEventListener(vid ? 'loadedmetadata' : 'load', stick, { once: true });
+    m.addEventListener('error', () => { m.remove(); URL.revokeObjectURL(url); }, { once: true });
+    if (vid) { m.controls = true; m.preload = 'metadata'; m.playsInline = true; m.setAttribute('controlsList', 'nodownload'); }
+    else { m.alt = name; m.tabIndex = 0; m.title = __('عرض الصورة'); const go = () => openViewer(url, name, d); m.onclick = go; m.onkeydown = (e) => { if (e.key === 'Enter') go(); }; }
+    m.src = url;
+    box.prepend(m);
+  }
+  const freeMedia = (root) => { for (const m of root.querySelectorAll('.media')) URL.revokeObjectURL(m.dataset.url); };
+  let viewOf = null;
+  function openViewer(url, name, d) {
+    viewOf = d; $('viewer-img').src = url; $('viewer-img').alt = name;
+    $('viewer-save').hidden = d.classList.contains('mine');
+    $('viewer').hidden = false; $('viewer-x').focus();
+  }
+  const closeViewer = () => { $('viewer').hidden = true; $('viewer-img').removeAttribute('src'); viewOf = null; };
+  $('viewer-x').onclick = closeViewer;
+  $('viewer').onclick = (e) => { if (e.target === $('viewer')) closeViewer(); };
+  $('viewer-save').onclick = () => { const a = viewOf && viewOf.querySelector('a.dl'); if (a) a.click(); };
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('viewer').hidden) { e.preventDefault(); closeViewer(); } });
+
+  $('c-chat').onclick = () => ui.togglePanel('chat');
   $('composer').onsubmit = (e) => {
     e.preventDefault();
     const text = $('msg').value.trim();
     if (!text) return;
-    if (!peers.size) { toast(__('لا أحد في المكالمة بعد.')); return; }
+    if (!nearby().length) { toast(noOne()); return; }
     if (!isHost && !policy.chat) { toast(__('أغلق صاحب المكالمة المحادثة')); return; }
     const id = Math.random().toString(36).slice(2, 10);
-    broadcast({ t: 'chat', id, text });
-    addMsg(myName(), text, true, msgKey(me.id, id));
+    // تُسجَّل قبل الإرسال: الردّ قد يصل فورًا
+    trackSent(id, addMsg(myName(), text, true, msgKey(me.id, id)), nearby());
+    castRoom({ t: 'chat', id, text });
     $('msg').value = '';
   };
   $('attach').onclick = () => $('file').click();
@@ -1037,26 +1595,186 @@
     for (const f of files) await sendFile(f);
   };
   async function sendFile(file) {
-    if (!peers.size) { toast(__('لا أحد في المكالمة بعد.')); return; }
+    if (!nearby().length) { toast(noOne()); return; }
     if (file.size > MAX_FILE) { toast(__('الملف أكبر من 2 غ.ب.')); return; }
     if (!isHost && !policy.files) { toast(__('أوقف صاحب المكالمة إرسال الملفات')); return; }
     const id = Math.random().toString(36).slice(2, 10);
     const bar = fileMsg(myName(), { name: file.name, size: file.size }, true, msgKey(me.id, id));
-    const targets = [...peers.values()].filter((p) => p.dcOpen);
+    const targets = nearby();
+    trackSent(id, bar.closest('.msg'), targets);
+    showMedia(bar.closest('.msg'), file, file.name, file.type);
+    // ملف بعد ملف: ملفّان معًا في القناة القديمة كانت قطعهما تختلط
+    const job = fileQueue.then(() => pushFile(file, id, bar, targets)).catch(() => {});
+    fileQueue = job;
+    return job;
+  }
+  let fileQueue = Promise.resolve();
+
+  /*
+   * الملف أجزاء كثيرة في وقت واحد (2.0.41)، كمحرّك التنزيل: لكل عضو عدّة اتصالات مباشرة مستقلّة (مسارات)، كلٌّ منها
+   * يحمل جزءًا (768 ك.ب) ثم يأخذ التالي. ومن فرغ منها أعاد جزءًا تعثّر في مسار غيره. اتصالات لا قنوات: القنوات في اتصال واحد تتقاسم نافذة ازدحام واحدة فلا تسرع.
+   * التعارف عليها يمرّ في قناة البيانات القائمة. ما انقطع مساره قبل أن يؤكَّد وصوله يُعاد في مسار آخر، وإن لم يُفتح أيّ
+   * مسار فعبر القناة الأصلية. والملف الصغير، ومن صفحته أقدم (بلا fx في «hi»)، بالطريقة السابقة.
+   */
+  const LANES = 6, PIECE = 48 * 1024, SEG = 16 * PIECE, FX_MIN = 1048576, HIGH = 256 * 1024;
+  const naps = (ms) => new Promise((r) => setTimeout(r, ms));
+  function makeLane(p, own, g, i) {
+    const pc = new RTCPeerConnection(p.pc.getConfiguration());
+    const dc = pc.createDataChannel('fx', { negotiated: true, id: 0, ordered: false });
+    dc.binaryType = 'arraybuffer'; dc.bufferedAmountLowThreshold = HIGH / 4;
+    pc.onicecandidate = ({ candidate }) => { if (candidate) sendTo(p, { t: 'fx', g, lane: i, own, cand: candidate.toJSON() }); };
+    dc.onmessage = (ev) => { if (ev.data instanceof ArrayBuffer) onFrame(p, ev.data); };
+    return { i, pc, dc, cands: [], ready: false };
+  }
+  const closeLanes = (grp) => { if (!grp) return; clearTimeout(grp.idle); for (const L of grp.lanes.values()) { try { L.pc.close(); } catch { /* */ } } grp.lanes.clear(); };
+  function openLanes(p, count) {
+    const alive = p.fxOut && [...p.fxOut.lanes.values()].filter((L) => L.dc.readyState === 'open' || L.dc.readyState === 'connecting');
+    if (alive && alive.length >= count) { clearTimeout(p.fxOut.idle); return p.fxOut; }
+    closeLanes(p.fxOut);
+    const grp = p.fxOut = { g: hex(4), lanes: new Map(), idle: 0 };
+    for (let i = 0; i < count; i++) {
+      const L = makeLane(p, true, grp.g, i);
+      grp.lanes.set(i, L);
+      L.pc.createOffer().then((o) => L.pc.setLocalDescription(o)).then(() => sendTo(p, { t: 'fx', g: grp.g, lane: i, own: true, desc: L.pc.localDescription.toJSON() })).catch(() => {});
+    }
+    return grp;
+  }
+  async function onFx(p, m) {
+    const i = Number(m.lane);
+    if (!(i >= 0 && i < LANES) || Math.floor(i) !== i || !/^[0-9a-f]{8}$/.test(String(m.g || ''))) return;
+    let grp;
+    if (m.own === true) {
+      if (!p.fxIn || p.fxIn.g !== m.g) { closeLanes(p.fxIn); p.fxIn = { g: m.g, lanes: new Map(), idle: 0 }; }
+      grp = p.fxIn;
+      if (!grp.lanes.has(i)) grp.lanes.set(i, makeLane(p, false, m.g, i));
+    } else { grp = p.fxOut; if (!grp || grp.g !== m.g) return; }
+    const L = grp.lanes.get(i);
+    if (!L) return;
+    try {
+      if (m.desc) {
+        await L.pc.setRemoteDescription(m.desc);
+        if (m.own === true) { await L.pc.setLocalDescription(await L.pc.createAnswer()); sendTo(p, { t: 'fx', g: m.g, lane: i, own: false, desc: L.pc.localDescription.toJSON() }); }
+        L.ready = true;
+        for (const c of L.cands.splice(0)) L.pc.addIceCandidate(c).catch(() => {});
+      } else if (m.cand) { if (L.ready) await L.pc.addIceCandidate(m.cand); else if (L.cands.length < 60) L.cands.push(m.cand); }
+    } catch { /* مسار تعذّر: البقية تكفي */ }
+  }
+  async function sendSeg(dc, n, file, i, gone) {
+    const base = i * SEG;
+    const buf = await file.slice(base, base + SEG).arrayBuffer();
+    for (let o = 0; o < buf.byteLength; o += PIECE) {
+      while (dc.readyState === 'open' && dc.bufferedAmount > HIGH) await new Promise((r) => { const t = setTimeout(r, 1000); dc.addEventListener('bufferedamountlow', () => { clearTimeout(t); r(); }, { once: true }); });
+      if (dc.readyState !== 'open') return false;
+      if (gone()) return true;
+      const part = new Uint8Array(buf, o, Math.min(PIECE, buf.byteLength - o));
+      const fr = new Uint8Array(8 + part.length);
+      const h = new DataView(fr.buffer); h.setUint32(0, n); h.setUint32(4, base + o);
+      fr.set(part, 8);
+      try { dc.send(fr); } catch { return false; }
+    }
+    return true;
+  }
+  async function pushParallel(p, file, id, bar, lanes, onProg) {
+    const n = crypto.getRandomValues(new Uint32Array(1))[0];
+    const total = Math.ceil(file.size / SEG);
+    const todo = Array.from({ length: total }, (_, k) => k);
+    const done = new Set(), out = new Map();     // out: جزء أُرسل ولم يؤكَّد ← مساره
+    let ready = false, dead = false, last = Date.now();
+    p.fxSend.set(n, { ready: () => { ready = true; last = Date.now(); }, conf: (i) => { if (i >= 0 && i < total && !done.has(i)) { done.add(i); out.delete(i); last = Date.now(); onProg(Math.min(file.size, done.size * SEG)); } } });
+    const live = () => !dead && done.size < total && peers.get(p.id) === p && p.dcOpen && bar.isConnected;
+    const grp = openLanes(p, lanes);
+    sendTo(p, { t: 'file', id, name: file.name, size: file.size, mime: file.type, fx: n });
+    const work = async (dc) => {
+      try {
+        while (live()) {
+          if (dc.readyState === 'connecting' || !ready) { await naps(30); continue; }
+          if (dc.readyState !== 'open') return;
+          const i = todo.shift();
+          if (i === undefined) {
+            // لا جديد: أقدم جزء تعثّر في مسار آخر يُعاد هنا (مرّة كل ثانيتين على الأكثر لكل جزء)
+            const late = [...out].filter(([k, o]) => o.dc !== dc && !done.has(k) && Date.now() - o.at > 2000).sort((a, b) => a[1].at - b[1].at)[0];
+            if (!late || dc.bufferedAmount > 0) { await naps(40); continue; }
+            late[1].at = Date.now();
+            await sendSeg(dc, n, file, late[0], () => done.has(late[0]) || !live());
+            continue;
+          }
+          if (done.has(i)) continue;
+          const o = { dc, at: Date.now() };
+          out.set(i, o);
+          if (!(await sendSeg(dc, n, file, i, () => done.has(i) || !live()))) { if (out.get(i) === o) { out.delete(i); todo.unshift(i); } return; }
+          o.at = Date.now();
+        }
+      } catch { dead = true; }      // تعذّرت قراءة الملف
+    };
+    for (const L of grp.lanes.values()) work(L.dc);
+    const t0 = Date.now(); let viaMain = false;
+    while (live()) {
+      await naps(200);
+      for (const [i, o] of [...out]) if (o.dc.readyState !== 'open') { out.delete(i); if (!done.has(i)) todo.unshift(i); }
+      const open = [...grp.lanes.values()].some((L) => L.dc.readyState === 'open');
+      if (!open && !viaMain && Date.now() - t0 > 8000) { viaMain = true; work(p.dc); }
+      if (Date.now() - last > 60000 || (!ready && Date.now() - t0 > 15000)) dead = true;
+    }
+    p.fxSend.delete(n);
+    grp.idle = setTimeout(() => { if (p.fxOut === grp) { closeLanes(grp); p.fxOut = null; } }, 60000);
+    return done.size === total;
+  }
+  // عند المستقبِل: قطعة من جزء، بأيّ ترتيب ومن أيّ مسار. اكتمل الجزء: يُؤكَّد، واكتمل الملف: يُحفظ
+  function onFrame(p, data) {
+    if (data.byteLength <= 8) return;
+    const h = new DataView(data);
+    const f = p.fxRecv.get(h.getUint32(0));
+    const off = h.getUint32(4), len = data.byteLength - 8;
+    if (!f || off % PIECE || off >= f.size || len !== Math.min(PIECE, f.size - off)) return;
+    const i = Math.floor(off / SEG);
+    if (f.segs[i]) { sendTo(p, { t: 'fx-ok', n: f.n, i }); return; }
+    const q = f.open.get(i) || { got: 0, parts: [] };
+    f.open.set(i, q);
+    const k = (off - i * SEG) / PIECE;
+    if (q.parts[k]) return;
+    q.parts[k] = new Uint8Array(data, 8); q.got += len; f.got += len;
+    f.bar.style.width = Math.min(100, Math.round(f.got * 100 / f.size)) + '%';
+    if (q.got < Math.min(SEG, f.size - i * SEG)) return;
+    f.open.delete(i); f.segs[i] = new Blob(q.parts); f.nseg++;
+    sendTo(p, { t: 'fx-ok', n: f.n, i });
+    if (f.nseg === f.segs.length) { p.fxRecv.delete(f.n); p.files.delete(f.id); finishFile(p, f.id, f, f.segs); }
+  }
+  function finishFile(p, id, f, parts) {
+    const holder = f.bar.closest('.msg');
+    if (!holder || holder.classList.contains('deleted')) return;
+    const a = holder.querySelector('a.dl');
+    const whole = new Blob(parts, { type: 'application/octet-stream' });
+    a.href = URL.createObjectURL(whole); a.download = f.name; a.hidden = false;
+    f.bar.parentElement.hidden = true;
+    showMedia(holder, whole, f.name, f.type);
+    gotIt(p, id);
+  }
+  async function pushFile(file, id, bar, targets) {
+    const now = targets.filter((p) => p.dcOpen && peers.get(p.id) === p);
+    const par = file.size >= FX_MIN ? now.filter((p) => p.fx) : [];
+    const old = now.filter((p) => !par.includes(p));
+    const prog = new Map();
+    const paint = () => { let a = 0; for (const v of prog.values()) a += v; bar.style.width = Math.round(a * 100 / Math.max(1, file.size * now.length)) + '%'; };
+    // كثرة الأعضاء: مسارات أقلّ لكلٍّ منهم، فالرفع واحد
+    const lanes = Math.max(2, Math.min(LANES, Math.floor(12 / Math.max(1, par.length))));
+    await Promise.all([...par.map((p) => pushParallel(p, file, id, bar, lanes, (v) => { prog.set(p.id, v); paint(); }).catch(() => false)), pushSerial(file, id, old, (v) => { for (const p of old) prog.set(p.id, v); paint(); })]);
+    const d = bar.closest('.msg'); if (!d) return;
+    const a = d.querySelector('a.dl'); if (a) a.hidden = false; if (bar.parentElement) bar.parentElement.hidden = true;
+  }
+  async function pushSerial(file, id, targets, onProg) {
+    if (!targets.length) return;
     for (const p of targets) sendTo(p, { t: 'file', id, name: file.name, size: file.size, mime: file.type });
     let off = 0;
     while (off < file.size) {
       const buf = await file.slice(off, off + CHUNK).arrayBuffer();
       for (const p of targets) {
-        if (!p.dcOpen) continue;
-        if (p.dc.bufferedAmount > 4 * 1024 * 1024) await new Promise((r) => { p.dc.onbufferedamountlow = () => { p.dc.onbufferedamountlow = null; r(); }; });
-        try { p.dc.send(buf); } catch { /* */ }
+        while (p.dcOpen && p.dc.bufferedAmount > 4 * 1024 * 1024) await new Promise((r) => { const t = setTimeout(r, 1000); p.dc.onbufferedamountlow = () => { clearTimeout(t); p.dc.onbufferedamountlow = null; r(); }; });
+        if (p.dcOpen) { try { p.dc.send(buf); } catch { /* */ } }
       }
       off += buf.byteLength;
-      bar.style.width = Math.round(off * 100 / Math.max(1, file.size)) + '%';
+      onProg(off);
     }
     for (const p of targets) sendTo(p, { t: 'file-end', id });
-    const a = bar.closest('.msg').querySelector('a.dl'); a.hidden = false; bar.parentElement.hidden = true;
   }
   // سحب ملف إلى المكالمة
   document.addEventListener('dragover', (e) => { if (joined) e.preventDefault(); });
@@ -1069,12 +1787,19 @@
     const tx = p.pc.getTransceivers().find((x) => x.receiver.track && x.receiver.track.kind === 'video' && x.sender);
     return tx ? tx.sender : null;
   }
+  /** يختار المستخدم شاشة أو نافذة أو تبويبًا (منتقي عصوم، أو منتقي المتصفّح). */
+  const askScreen = () => navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 30, max: 30 } }, audio: false });
   async function toggleScreen(swap = false) {
     if (screen && !swap) { stopScreen(); return; }
-    // شاشة كاملة أو نافذة بعينها من منتقي عصوم؛ «تبديل» يختار مصدرًا آخر دون قطع المشاركة
+    if (stopped('scr')) return;
     let next;
-    try { next = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 30, max: 30 } }, audio: false }); }
-    catch { return; }
+    try { next = await askScreen(); } catch { return; }
+    useScreen(next);
+  }
+  /** «تبديل» يختار مصدرًا آخر دون قطع المشاركة. والكاميرا تُغلق ما دامت الشاشة مكانها. */
+  function useScreen(next) {
+    // مُنع وهو يختار ما يشاركه
+    if (stopped('scr')) { for (const t of next.getTracks()) t.stop(); return; }
     const old = screen;
     screen = next;
     if (old) { for (const t of old.getTracks()) { t.onended = null; t.stop(); } }
@@ -1082,24 +1807,19 @@
     if (old) { try { if (T && T.shareEnded) T.shareEnded(true); } catch { /* */ } }
     const st = screen.getVideoTracks()[0];
     try { st.contentHint = 'detail'; } catch { /* */ }
-    st.onended = () => stopScreen();
-    for (const p of peers.values()) { const s = videoSender(p); if (s && !audioOnly) s.replaceTrack(st).catch(() => {}); }
-    applyQuality();
+    st.onended = () => { if (screen === next) stopScreen(); };
     $('c-screen').classList.add('on'); $('c-screen').title = __('إيقاف مشاركة الشاشة');
-    $('c-swap').hidden = false;
-    addMyTile();
+    $('c-swap').hidden = false; ui.fit();
+    feedAll(); addMyTile(); media.syncCam(); tellUse();
   }
   function stopScreen() {
     if (!screen) return;
-    for (const t of screen.getTracks()) t.stop();
+    for (const t of screen.getTracks()) { t.onended = null; t.stop(); }
     screen = null;
     try { if (T && T.shareEnded) T.shareEnded(false); } catch { /* */ }
-    const cam = local && local.getVideoTracks()[0];
-    for (const p of peers.values()) { const s = videoSender(p); if (s) s.replaceTrack(audioOnly ? null : cam || null).catch(() => {}); }
-    applyQuality();
     $('c-screen').classList.remove('on'); $('c-screen').title = __('مشاركة الشاشة');
-    $('c-swap').hidden = true;
-    addMyTile();
+    $('c-swap').hidden = true; ui.fit(); tellUse();
+    if (joined) { feedAll(); addMyTile(); media.syncCam(); }
   }
   $('c-screen').onclick = () => { toggleScreen().catch(() => {}); };
   $('c-swap').onclick = () => { toggleScreen(true).catch(() => {}); };
@@ -1107,36 +1827,43 @@
   // ── المغادرة ─────────────────────────────────────────────
   function leave(reason = '') {
     if (!joined) return;
+    const recorded = !!rec || recSaved || cc.keeping;
+    cc.leave(); stopRec();
     joined = false;
-    const recorded = !!rec || recSaved;
-    stopRec();
     ss.del('asoumTalkIn');
+    wasMay = null; me.hand = 0; lastState = '';
+    for (const b of ['c-mic', 'c-cam', 'c-screen']) $(b).classList.remove('locked');
+    $('c-hand').classList.remove('on');
+    $('rejoin').hidden = reason === 'kicked';
     for (const k of knocks.values()) k.remove();
     knocks.clear();
-    $('host-pop').hidden = true;
+    ui.closeMenu(); ui.showPanel(''); ui.closePip();
     clearInterval(helloTimer);
-    try { signal && signal.send({ type: 'bye', from: me.id }); } catch { /* */ }
-    setTimeout(() => { try { signal && signal.close(); } catch { /* */ } signal = null; }, 300);
-    for (const id of [...peers.keys()]) dropPeer(id);
+    sayBye(); closeSignal();
     stopScreen();
-    if (local) for (const t of local.getTracks()) t.stop();
-    local = null;
-    $('grid').innerHTML = ''; $('msgs').innerHTML = '';
+    for (const id of [...peers.keys()]) dropPeer(id, true);
+    media.close(); tools.reset();
+    if (!isHost) { hostId = null; hostSure = false; }
+    me.comp = false; speaker = '';
+    try { if (document.fullscreenElement) document.exitFullscreen(); } catch { /* */ }
+    $('grid').replaceChildren(); $('fly').replaceChildren(); freeMedia($('msgs')); closeViewer(); $('msgs').replaceChildren(); sent.clear(); unseen.clear(); was.clear();
     $('call').hidden = true; $('ended').hidden = false;
     $('call-title').hidden = true;
-    $('end-t').textContent = reason === 'denied' ? __('لم يأذن لك صاحب المكالمة بالدخول.') : __('غادرت المكالمة');
-    $('end-s').textContent = reason === 'denied' ? '' : recorded ? __('حُفظ تسجيلها على جهازك وحده، ولم يُحفظ غيره.') : __('لم يُحفظ شيء منها.');
+    $('end-t').textContent = reason === 'kicked' ? __('أخرجك صاحب المكالمة منها.') : reason === 'locked' ? __('المكالمة مقفلة الآن.') : reason === 'denied' ? __('لم يأذن لك صاحب المكالمة بالدخول.') : __('غادرت المكالمة');
+    $('end-s').textContent = reason === 'locked' ? __('أقفلها صاحبها فلا يدخل أحد جديد. تواصل معه ليفتحها لك.') : reason === 'denied' ? '' : recorded ? __('حُفظ تسجيلها على جهازك وحده، ولم يُحفظ غيره.') : __('لم يُحفظ شيء منها.');
     $('rec-banner').hidden = true;
+    recSaved = false;
   }
   $('c-leave').onclick = () => leave();
 
   // ── تسجيل المكالمة ─────────────────────────────────────
   /*
    * على جهاز المسجِّل وحده: الصورة كما تظهر في المكالمة (لوحة 1280×720) والصوت كلّه (مايكك وأصوات الآخرين)،
-   * في ملف WebM يُحفظ عند الإيقاف. لا يمرّ بخادم. ويُعلَم الجميع: تظهر لهم علامة «يُسجِّل» ما دام التسجيل.
+   * في ملف MP4 يُحفظ عند الإيقاف. لا يمرّ بخادم. ويُعلَم الجميع: تظهر لهم علامة «يُسجِّل» ما دام التسجيل.
    */
   let rec = null;
   let recSaved = false;
+  const recBad = new Set();   // صيغ تعذّر تسجيلها على هذا الجهاز
   function recLayout(tiles, W, H) {
     const gap = 8, out = [];
     const rtl = document.documentElement.dir === 'rtl';
@@ -1160,42 +1887,47 @@
     });
     return out;
   }
-  function recDraw() {
-    if (!rec) return;
-    const { g, W, H } = rec;
+  /** المكالمة كلها في لوحة: للتسجيل، وللنافذة الصغيرة فوق البرامج. */
+  function paintInto(g, W, H) {
     g.fillStyle = '#0e1014'; g.fillRect(0, 0, W, H);
-    const tiles = [...$('grid').children].filter((t) => t.classList.contains('tile'));
-    for (const [t, x, y, w, h] of recLayout(tiles, W, H)) {
+    const tiles = [...$('grid').children].filter((t) => t.classList.contains('tile') && !t.classList.contains('away'));
+    for (const [t, x, y, w, hh] of recLayout(tiles, W, H)) {
       g.save();
-      g.beginPath(); if (g.roundRect) g.roundRect(x, y, w, h, 12); else g.rect(x, y, w, h); g.clip();
-      g.fillStyle = '#15181f'; g.fillRect(x, y, w, h);
+      g.beginPath(); if (g.roundRect) g.roundRect(x, y, w, hh, 12); else g.rect(x, y, w, hh); g.clip();
+      g.fillStyle = '#1c2029'; g.fillRect(x, y, w, hh);
       const v = t.querySelector('video');
       const off = t.classList.contains('cam-off') || document.body.classList.contains('audio-only') || !v || v.readyState < 2 || !v.videoWidth;
       if (!off) {
         const vw = v.videoWidth, vh = v.videoHeight;
         const contain = t.classList.contains('screen');
-        const k = contain ? Math.min(w / vw, h / vh) : Math.max(w / vw, h / vh);
+        const k = contain ? Math.min(w / vw, hh / vh) : Math.max(w / vw, hh / vh);
         const dw = vw * k, dh = vh * k;
-        if (contain) { g.fillStyle = '#000'; g.fillRect(x, y, w, h); }
-        try { g.drawImage(v, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh); } catch { /* */ }
+        if (contain) { g.fillStyle = '#000'; g.fillRect(x, y, w, hh); }
+        try { g.drawImage(v, x + (w - dw) / 2, y + (hh - dh) / 2, dw, dh); } catch { /* */ }
       } else {
-        const r = Math.min(w, h) * 0.18;
-        g.fillStyle = '#15803d'; g.beginPath(); g.arc(x + w / 2, y + h / 2, r, 0, Math.PI * 2); g.fill();
-        g.fillStyle = '#fff'; g.font = `700 ${Math.round(r)}px "Segoe UI", Tahoma, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
-        g.fillText((t.querySelector('.avatar') || {}).textContent || '?', x + w / 2, y + h / 2);
+        const r = Math.min(w, hh) * 0.18, av = t.querySelector('.avatar');
+        g.fillStyle = `hsl(${(av && av.style.getPropertyValue('--h')) || 145} 42% 34%)`; g.beginPath(); g.arc(x + w / 2, y + hh / 2, r, 0, Math.PI * 2); g.fill();
+        g.fillStyle = '#fff'; g.font = `600 ${Math.round(r * 0.9)}px "Segoe UI", Tahoma, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+        g.fillText((av && av.textContent) || '?', x + w / 2, y + hh / 2);
       }
       const nm = (t.querySelector('.nm') || {}).textContent || '';
       if (nm) {
         g.font = '600 15px "Segoe UI", Tahoma, sans-serif'; g.textBaseline = 'middle'; g.textAlign = 'center';
-        const tw = g.measureText(nm).width + 16;
+        const tw = Math.min(w - 16, g.measureText(nm).width + 16);
         const lx = document.documentElement.dir === 'rtl' ? x + w - tw - 8 : x + 8;
-        g.fillStyle = 'rgba(0,0,0,.55)'; g.fillRect(lx, y + h - 34, tw, 26);
-        g.fillStyle = '#fff'; g.fillText(nm, lx + tw / 2, y + h - 21);
+        g.fillStyle = 'rgba(0,0,0,.55)'; g.fillRect(lx, y + hh - 34, tw, 26);
+        g.fillStyle = '#fff'; g.fillText(nm, lx + tw / 2, y + hh - 21, tw - 10);
       }
       g.restore();
     }
-    const sec = Math.floor((Date.now() - rec.t0) / 1000);
-    $('rec-banner').textContent = '● ' + __('تسجّل المكالمة') + ' · ' + String(Math.floor(sec / 60)).padStart(2, '0') + ':' + String(sec % 60).padStart(2, '0') + recOthers();
+  }
+  function recDraw() {
+    if (!rec) return;
+    paintInto(rec.g, rec.W, rec.H);
+    const sec = Math.floor((Date.now() - rec.t0) / 1000), b = $('rec-banner');
+    const t = '● ' + __('تسجّل المكالمة') + ' · ' + String(Math.floor(sec / 60)).padStart(2, '0') + ':' + String(sec % 60).padStart(2, '0') + recOthers();
+    if (!b.querySelector('button')) b.replaceChildren(h('span'), h('button', { type: 'button', text: __('إيقاف'), on: { click: () => stopRec() } }));
+    if (b.firstChild.textContent !== t) b.firstChild.textContent = t;
   }
   function recOthers() {
     const names = [...peers.values()].filter((p) => p.rec).map((p) => nameOf(p));
@@ -1216,9 +1948,12 @@
   function paintRec() {
     recBadges();
     if (rec) { recDraw(); $('rec-banner').hidden = false; return; }
-    const names = [...peers.values()].filter((p) => p.rec).map((p) => nameOf(p));
-    $('rec-banner').hidden = !names.length;
-    if (names.length) $('rec-banner').textContent = '● ' + (names.length === 1 ? __('{0} يسجّل المكالمة', names[0]) : __('يسجّل المكالمة: {0}', names.join('، ')));
+    const all = [...peers.values()], names = all.filter((p) => p.rec).map((p) => nameOf(p)), txt = all.filter((p) => p.txt).map((p) => nameOf(p)), say = [];
+    if (names.length) say.push(names.length === 1 ? __('{0} يسجّل المكالمة', names[0]) : __('يسجّل المكالمة: {0}', names.join('، ')));
+    if (txt.length) say.push(__('يُحفظ نصّ المكالمة عند {0}', txt.join('، ')));
+    if (cc.keeping) say.push(__('يُحفظ نصّ المكالمة عندك'));
+    $('rec-banner').hidden = !say.length;
+    if (say.length) $('rec-banner').textContent = '● ' + say.join(' · ');
   }
   function startRec() {
     if (rec || !joined) return;
@@ -1240,22 +1975,35 @@
     };
     const vs = cv.captureStream(20);
     const tracks = [...vs.getVideoTracks(), ...(dest ? dest.stream.getAudioTracks() : [])];
-    const mime = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'].find((t) => MediaRecorder.isTypeSupported(t)) || '';
-    let mr;
-    try { mr = new MediaRecorder(new MediaStream(tracks), mime ? { mimeType: mime, videoBitsPerSecond: 2500000 } : {}); }
-    catch { toast(__('تعذّر بدء التسجيل.')); try { ac && ac.close(); } catch { /* */ } return; }
+    /*
+     * MP4 أوّلًا (2.0.41، طلب المستخدم): يفتح في كل مشغّل ومدّته مكتوبة فيه. صوته AAC حيث يدعمه النظام (ويندوز)، وإلا
+     * Opus. وWebM احتياط لمحرّك لا يسجّل MP4، أو جهاز تعذّر فيه مرمّز H.264.
+     */
+    const kinds = ['video/mp4;codecs=avc1.64001F,mp4a.40.2', 'video/mp4;codecs=avc1.42E01F,mp4a.40.2', 'video/mp4;codecs=avc1.64001F,opus', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm']
+      .filter((t) => MediaRecorder.isTypeSupported(t) && !recBad.has(t));
+    let mr = null, mime = '';
+    for (const t of kinds) { try { mr = new MediaRecorder(new MediaStream(tracks), { mimeType: t, videoBitsPerSecond: 2500000 }); mime = t; break; } catch { /* التالي */ } }
+    if (!mr) { toast(__('تعذّر بدء التسجيل.')); try { ac && ac.close(); } catch { /* */ } return; }
     const chunks = [];
     rec = { mr, chunks, g, W, H, ac, addAudio, t0: Date.now(), timer: 0 };
     addAudio(local);
-    for (const p of peers.values()) { const v = p.tile && p.tile.querySelector('video'); if (v) addAudio(v.srcObject); }
+    for (const p of peers.values()) addAudio(p.stream);
     mr.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
     mr.onstop = () => saveRec(chunks, mime);
+    // مرمّز تعذّر بعد البدء ولم يكتب شيئًا: الصيغة التالية؛ وإن كان قد كتب، يُحفظ ما سُجّل
+    mr.onerror = () => {
+      if (!rec || rec.mr !== mr) return;
+      const empty = !chunks.length;
+      if (empty) { recBad.add(mime); mr.onstop = null; }
+      stopRec();
+      if (empty) startRec();
+    };
     mr.start(1000);
     rec.timer = setInterval(recDraw, 50);
     recDraw();
     broadcast({ t: 'rec', on: true });
     paintRec();
-    $('c-rec').classList.add('on', 'rec'); $('c-rec').title = __('إيقاف التسجيل وحفظه');
+    applyPolicyUi();
     $('rec-banner').hidden = false;
     toast(__('بدأ التسجيل. يرى الآخرون أنك تسجّل.'), 3500);
   }
@@ -1266,9 +2014,13 @@
     try { r.mr.stop(); } catch { /* */ }
     setTimeout(() => { try { r.ac && r.ac.close(); } catch { /* */ } }, 1500);
     broadcast({ t: 'rec', on: false });
-    $('c-rec').classList.remove('on', 'rec');
     applyPolicyUi();
     paintRec();
+  }
+  function saveBlob(blob, name) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 120000);
   }
   function saveRec(chunks, mime) {
     if (!chunks.length) return;
@@ -1276,23 +2028,53 @@
     const d = new Date();
     const p2 = (n) => String(n).padStart(2, '0');
     const tt = (policy.title || '').replace(/[\\/:*?"<>|]/g, '_').slice(0, 60);
-    const name = `Asoum-Talk-${tt ? tt + '-' : ''}${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}.webm`;
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 120000);
+    const name = `Asoum-Talk-${tt ? tt + '-' : ''}${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}.${/mp4/.test(mime) ? 'mp4' : 'webm'}`;
+    saveBlob(blob, name);
     recSaved = true;
     window.__asoumTalkLastRec = { name, size: blob.size, type: blob.type };
-    toast(__('حُفظ التسجيل: {0}', name), 4000);
+    // في عصوم: يختار المستخدم مكانه ثم يظهر في قائمة التنزيلات، فلا يُقال «حُفظ» قبل أن يُحفظ
+    if (!T) toast(__('حُفظ التسجيل: {0}', name), 4000);
   }
   $('c-rec').onclick = () => { if (rec) stopRec(); else startRec(); };
-  window.addEventListener('pagehide', () => { try { signal && signal.send({ type: 'bye', from: me.id }); } catch { /* */ } });
-  $('rejoin').onclick = async () => { $('ended').hidden = true; $('lobby').hidden = false; await openDevices(); };
+  // إغلاق الصفحة: يُقال في القنوات المباشرة (تُرسل فورًا)، وفي قناة التعارف احتياطًا (تشفيرها قد لا يُدرك الإغلاق)
+  const bye = () => { if (joined) { broadcast({ t: 'bye' }); sayBye(); } };
+  window.addEventListener('pagehide', bye);
+  $('rejoin').onclick = async () => {
+    $('ended').hidden = true; $('lobby').hidden = false;
+    try { const mc = JSON.parse(ss.get('asoumTalkMedia:' + room) || 'null'); me.mic = !mc || mc.mic !== false; me.cam = !mc || mc.cam !== false; } catch { me.mic = me.cam = true; }
+    paintLobby(); lobbyStart(); await media.start();
+  };
+  C.on('rooms', () => { for (const p of peers.values()) paintAllowed(p); feedAll(); layout(); paintPeople(); });
+  C.on('pin', () => { if (ui.panel !== 'chat') { $('unread').hidden = false; ui.paintMoreDot(); } });
+
+  // ── الخلفيات: مرسومة (bg.js)، أو صورة المستخدم (تبقى مشفّرة في عصوم؛ وعلى الويب إلى إغلاق الصفحة) ──
+  let mineBg = null;
+  async function ownBg() { if (mineBg === null) { mineBg = ''; if (T && T.bg) { try { const r = await T.bg(false); mineBg = (r && r.data) || ''; } catch { /* */ } } } return mineBg; }
+  async function setOwnBg(file) {
+    try {
+      const b = await createImageBitmap(file), k = Math.min(1, 1280 / b.width, 960 / b.height), c = document.createElement('canvas');
+      c.width = Math.round(b.width * k); c.height = Math.round(b.height * k); c.getContext('2d').drawImage(b, 0, 0, c.width, c.height); b.close();
+      mineBg = c.toDataURL('image/jpeg', 0.86);
+      if (T && T.bg) T.bg(true, mineBg).catch(() => {});
+      return true;
+    } catch { toast(__('تعذّر فتح هذه الصورة.')); return false; }
+  }
+  async function bgBitmap(id) {
+    try {
+      if (id !== 'own') return window.AsoumBg.has(id) ? await createImageBitmap(window.AsoumBg.draw(id, 1280, 720)) : null;
+      const d = await ownBg(); if (!d) return null;
+      const i = new Image(); i.src = d; await i.decode(); return await createImageBitmap(i);
+    } catch { return null; }
+  }
   // مكالمة جديدة: في عصوم وحده (غرفة يوقّعها عصوم)؛ والصفحة المنشورة لا تنشئ مكالمة
   if (T && T.newCall) $('newcall').onclick = () => { T.newCall().catch(() => {}); };
   else $('newcall').hidden = true;
 
   // ── البدء ────────────────────────────────────────────────
   (async () => {
+    // بعد اكتمال تحميل الصفحة: عنصر فيديو يبدأ قبله ولا تصله صورة (جهاز بلا كاميرا ولا مايك) يُبقي التبويب «يحمّل» أبدًا
+    if (document.readyState !== 'complete') await new Promise((r) => addEventListener('load', r, { once: true }));
+    await claim().catch(() => {});
     if (T && T.info) {
       try {
         env = Object.assign(env, await T.info());
@@ -1300,21 +2082,24 @@
     }
     if (env.tunnel) {
       directOk = false;
-      $('tunnel-warn').hidden = false; $('join').disabled = true;
+      $('tunnel-warn').hidden = false; for (const b of ['join', 'w-screen', 'w-comp']) $(b).disabled = true;
       $('tunnel-ok').onclick = async () => {
         try { if (T && T.allowDirect) await T.allowDirect(); } catch { /* */ }
-        directOk = true; $('tunnel-warn').hidden = true; $('join').disabled = false;
+        directOk = true; $('tunnel-warn').hidden = true; for (const b of ['join', 'w-screen', 'w-comp']) $(b).disabled = false; lobbyStart();
       };
     }
-    await openDevices();
+    booted();
+    let back = false; try { back = sessionStorage.getItem('asoumTalkIn') === room; } catch { /* */ }
+    if (!back) lobbyStart();
+    paintLobby();
+    await media.start();
     if (FORCE_RELAY) { try { await getTurn(); } catch { /* */ } }
     // للاختبار: دخول مباشر (عصوم يضبطه في وضع الاختبار فقط)
-    let back = false; try { back = sessionStorage.getItem('asoumTalkIn') === room; } catch { /* */ }
     if (env.autoJoin || (back && directOk)) { if (env.autoJoin && env.name) $('name').value = env.name; join().catch(() => {}); }
   })();
 
   // متصفّحات الجوال بلا getDisplayMedia: يُخفى زرّ مشاركة الشاشة
   if (!navigator.mediaDevices || typeof navigator.mediaDevices.getDisplayMedia !== 'function') document.body.classList.add('no-display');
 
-  window.__asoumTalk = { peers, me, get joined() { return joined; }, sendFile, leave, room, invite, isHost, get policy() { return policy; }, get hostId() { return hostId; }, get guests() { return Object.fromEntries(guestNums); }, withTls, takePeerIce, get turnIce() { return turnIce; }, relayNow: (id) => (peers.has(id) ? useRelay(peers.get(id), true) : Promise.resolve(false)), knocks, admit, deny, get knockState() { return knockState; }, startRec, stopRec, get recording() { return !!rec; } };
+  window.__asoumTalk = { bye, peers, me, get joined() { return joined; }, sendFile, leave, room, invite, isHost, get policy() { return policy; }, get hostId() { return hostId; }, get guests() { return Object.fromEntries(guestNums); }, withTls, takePeerIce, get turnIce() { return turnIce; }, relayNow: (id) => (peers.has(id) ? useRelay(peers.get(id), true) : Promise.resolve(false)), knocks, admit, deny, may, kick, unban, setOne, setAll, get knockState() { return knockState; }, startRec, stopRec, get recording() { return !!rec; }, ui, tools, cc, media, C, P, get hostSure() { return hostSure; }, get speaker() { return speaker; }, setHand, admitted, cert };
 })();

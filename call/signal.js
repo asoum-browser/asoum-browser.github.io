@@ -46,6 +46,38 @@
     return ok ? b64u.enc(N.sha256(cat(sig, te.encode('asoum-talk/room/v1')))) : null;
   }
 
+  // ── صاحب المكالمة (2.0.41، main/talk-mint.js: hostKey) ──
+  const sigOf = (tok) => { try { return b64u.dec(String(tok || '')); } catch { return new Uint8Array(0); } };
+  /** هل يبدأ المدعوون قبل وصول صاحبها؟ بِتٌّ من بصمة الرابط، فلا يغيّره مدعوّ. */
+  const early = (tok) => (N.sha256(cat(sigOf(tok), te.encode('asoum-talk/early/v1')))[0] & 1) === 1;
+  const proofMsg = (tok, host, to) => N.sha256(te.encode(`asoum-talk/host/v1|${tok}|${host}|${to}`));
+  /** إثبات صاحب المكالمة لعضو بعينه: توقيع بمفتاحها السرّي (عند عصوم الذي أنشأها وحده) على معرّفيهما. */
+  function hostProof(key, tok, host, to) { try { return N.bytesToHex(N.schnorr.sign(proofMsg(tok, host, to), key)); } catch { return ''; } }
+  /** المفتاح العام هو الجزء الأول من توقيع الرابط (R)، فكل من معه الرابط يتحقّق منه، ولا يصنعه. */
+  function checkHost(tok, host, to, proof) {
+    if (!/^[0-9a-f]{128}$/.test(String(proof || ''))) return false;
+    try { return N.schnorr.verify(proof, proofMsg(tok, host, to), sigOf(tok).slice(0, 32)); } catch { return false; }
+  }
+
+  // ── هويّة الجهاز في الغرفة (2.0.41، main/talk.js: deviceKey) ──
+  /** معرّف العضو: بصمة مفتاحه العام، فلا يدّعيه إلا من معه سرّه. */
+  const idOf = (sk) => N.bytesToHex(N.sha256(N.schnorr.getPublicKey(sk))).slice(0, 16);
+  const devMsg = (tok, id, sid, what) => N.sha256(te.encode(`asoum-talk/dev/v1|${tok}|${id}|${sid}|${what || ''}`));
+  /** إثبات الهويّة: على إعلان الدخول، وعلى بصمة تشفير الاتصال (what) فلا يُنقل الإثبات إلى اتصال غيره. */
+  function devProof(sk, tok, id, sid, what) { try { return { k: N.bytesToHex(N.schnorr.getPublicKey(sk)), s: N.bytesToHex(N.schnorr.sign(devMsg(tok, id, sid, what), sk)) }; } catch { return null; } }
+  const devSeen = new Map();
+  function checkDev(tok, m, what) {
+    const p = m && m.pf;
+    if (!p || !/^[0-9a-f]{64}$/.test(String(p.k || '')) || !/^[0-9a-f]{128}$/.test(String(p.s || ''))) return false;
+    const key = `${m.from}|${m.sid}|${what || ''}|${p.k}|${p.s}`;
+    if (devSeen.has(key)) return devSeen.get(key);
+    let ok = false;
+    try { ok = N.bytesToHex(N.sha256(N.hexToBytes(p.k))).slice(0, 16) === m.from && N.schnorr.verify(p.s, devMsg(tok, m.from, m.sid, what), p.k); } catch { ok = false; }
+    devSeen.set(key, ok);
+    if (devSeen.size > 500) devSeen.delete(devSeen.keys().next().value);
+    return ok;
+  }
+
   class Signal {
     /**
      * relays: عناوين wss؛ onMessage(obj) لكل رسالة مفكوكة من غيرك؛ onStatus({open, total}) عند تغيّر الاتصال.
@@ -144,5 +176,5 @@
     }
   }
 
-  window.AsoumSignal = { Signal, roomKeys, linkRoom, b64u };
+  window.AsoumSignal = { Signal, roomKeys, linkRoom, b64u, early, hostProof, checkHost, idOf, devProof, checkDev };
 })();
