@@ -108,6 +108,21 @@ input:disabled { opacity: .5; cursor: not-allowed; }
 .lb-who { text-align: center; margin: 0 0 4px; color: var(--mut); min-height: 21px; }
 .lb-who.some { color: var(--acc-fg); }
 #join { margin-top: 8px; }
+/* طريقة الاتصال: ثلاث بطاقات تحت المعاينة عند منشئ المكالمة، وسطر عند المدعوّ */
+.cw { border: 0; padding: 0; margin: 18px 0 0; min-width: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.cw legend { padding: 0 2px 8px; font-weight: 600; }
+.cw-o { background: var(--bg2); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; cursor: pointer; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 9px; align-content: start; }
+.cw-o:hover { background: var(--bg3); }
+.cw-o:has(input:checked) { border-color: var(--acc-fg); box-shadow: inset 0 0 0 1px var(--acc-fg); }
+.cw-o:has(input:focus-visible) { outline: 2px solid var(--acc-fg); outline-offset: 2px; }
+.cw-o input { margin: 4px 0 0; align-self: start; accent-color: var(--acc); }
+.cw-o span { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 8px; }
+.cw-o b { font-weight: 600; }
+.cw-o small { grid-column: 1 / -1; line-height: 1.7; }
+.cw-t { font-style: normal; font-size: 11.5px; color: var(--acc-fg); background: rgba(21,128,61,.22); border-radius: 6px; padding: 1px 8px; }
+.cw-o .cw-c { color: var(--acc-fg); border-top: 1px solid var(--line); padding-top: 7px; margin-top: 3px; }
+.cw-o .cw-c.low { color: var(--warn); }
+.cw-g { background: var(--bg2); border: 1px solid var(--line); border-radius: 12px; padding: 9px 12px; font-size: 13px; display: flex; flex-direction: column; gap: 4px; }
 .ways { display: flex; flex-direction: column; gap: 6px; }
 .way, .tl { background: var(--bg2); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; cursor: pointer; display: flex; align-items: center; gap: 12px; text-align: start; width: 100%; }
 .way:hover, .tl:hover { background: var(--bg3); }
@@ -216,8 +231,6 @@ input:disabled { opacity: .5; cursor: not-allowed; }
 .tile.mirror video { transform: scaleX(-1); }
 /* الشاشة المشارَكة تُعرض كاملة بلا قصّ */
 .tile.screen video { object-fit: contain; transform: none; }
-.tile:fullscreen { border-radius: 0; inset: 0 !important; width: 100% !important; height: 100% !important; }
-.tile:fullscreen video { object-fit: contain; }
 .tile .avatar { position: absolute; inset: 0; display: none; place-items: center; background: var(--bg3); color: #fff; }
 .tile .avatar b { width: min(38%, 104px); aspect-ratio: 1; border-radius: 50%; background: hsl(var(--h, 145) 42% 34%); display: grid; place-items: center; font-size: clamp(18px, 3.4vw, 44px); font-weight: 600; }
 .tile.cam-off .avatar, body.audio-only .tile .avatar { display: grid; }
@@ -240,6 +253,7 @@ input:disabled { opacity: .5; cursor: not-allowed; }
 .tile .pinb .ic { width: 16px; height: 16px; }
 .grid[data-n="1"] .pinb { display: none; }
 @keyframes popin { from { transform: scale(.5); opacity: 0; } }
+.norelay .row { justify-content: center; margin-top: 6px; }
 .waiting { position: absolute; inset-inline: 0; bottom: 28px; margin: 0 auto; width: max-content; max-width: 90%; background: rgba(23,26,33,.94); border: 1px solid var(--line); border-radius: 16px; padding: 14px 20px; text-align: center; display: flex; flex-direction: column; gap: 4px; align-items: center; z-index: 3; }
 .w-x { position: absolute; top: 6px; inset-inline-end: 8px; }
 .w-ico { color: var(--acc-fg); }
@@ -283,6 +297,19 @@ input:disabled { opacity: .5; cursor: not-allowed; }
 .bar { grid-column: 1 / -1; grid-row: 3; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr); align-items: center; gap: 14px; padding: 10px 14px calc(12px + env(safe-area-inset-bottom)); overflow: hidden; }
 .ctl, .b-end { display: flex; gap: 8px; width: max-content; }
 .b-end { justify-self: end; }
+
+/* ── ملء الشاشة: لا شريط علويّ، ويعود فوق المربّعات حين يبلغ المؤشّر أعلى الشاشة (ui.js) ── */
+.call.fs { position: relative; }
+.call.fs .stage { grid-row: 1 / 3; }
+.call.fs .topbar { position: absolute; top: 0; inset-inline: 0; z-index: 7; height: 54px; padding-bottom: 8px; background: rgba(14,16,20,.94); transition: transform .18s, opacity .18s; }
+.call.fs:not(.tb) .topbar:not(:has(:focus-visible)) { transform: translateY(-100%); opacity: 0; pointer-events: none; }
+.call.fs.tb .stage > :is(.knocks, .tm-pill, .room-banner) { top: 64px; }
+@media (min-width: 641px) { .call.fs.tb .rec-banner { top: 64px; } }
+/* مربّع واحد يملأ الشاشة (نقرة مزدوجة) */
+.call.solo :is(.topbar, .bar, .side, .pinb) { display: none; }
+.call.solo .stage { grid-area: 1 / 1 / -1 / -1; padding: 0; }
+.call.solo .tile { border-radius: 0; }
+.call.solo .tile video { object-fit: contain; }
 
 /* ── اللوحة الجانبية ── */
 .side { grid-column: 2; grid-row: 1 / 3; width: 340px; margin: 12px 0 0; margin-inline-end: 12px; background: var(--bg2); border: 1px solid var(--line); border-radius: 18px; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
@@ -439,7 +466,21 @@ a.dl { color: var(--acc-fg); cursor: pointer; font-size: 13px; }
 /* ── الصفحة الضيّقة: اللوحة فوق المربّعات، والشريط أهمّ الأزرار وحدها ── */
 @media (max-width: 860px) {
   .side { position: fixed; inset: 8px 8px 74px; width: auto; max-width: 460px; margin: 0; margin-inline-start: auto; z-index: 20; box-shadow: 0 16px 50px rgba(0,0,0,.6); }
-  .lobby-grid { grid-template-columns: 1fr; }
+  /* عمود واحد: الاسم وزرّ الدخول قبل طرق الاتصال */
+  .lobby-grid { display: flex; flex-direction: column; align-items: stretch; gap: 0; }
+  .lb-main { display: contents; }
+  .preview { flex: none; }
+  .lobby-side { order: 1; margin-top: 24px; }
+  .cw { order: 2; }
+}
+@media (max-width: 1080px) { .cw { grid-template-columns: 1fr; } }
+@media (min-width: 1240px) { .lobby:has(.cw:not([hidden])) { max-width: 1200px; } }
+/* نافذة قصيرة: تصغر المعاينة عند منشئ المكالمة، فتظهر الطرق الثلاث كلها بلا تمرير */
+@media (max-height: 880px) and (min-width: 1081px) {
+  .lobby { padding-top: 16px; padding-bottom: 10px; }
+  .lb-top { margin-bottom: 12px; }
+  .lobby-grid:has(.cw:not([hidden])) .preview { aspect-ratio: auto; height: clamp(200px, 34vh, 340px); }
+  .cw { margin-top: 12px; }
 }
 @media (max-width: 640px) {
   .topbar { padding: 8px 10px 0; height: 40px; gap: 10px; }

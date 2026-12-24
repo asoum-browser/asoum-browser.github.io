@@ -109,7 +109,56 @@
     }
     const togglePanel = (n) => showPanel(panel === n ? '' : n);
     $('side-x').onclick = () => showPanel('');
-    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && panel && !pop && $('viewer').hidden && !document.fullscreenElement) showPanel(''); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && panel && !pop && $('viewer').hidden && !document.fullscreenElement && !winFull) showPanel(''); });
+
+    // ── ملء الشاشة ──
+    /*
+     * تملأ الشاشةَ الصفحةُ كلها لا قسم المكالمة وحده: ما كان خارج العنصر المالئ لا يُرسم، فكانت القوائم (ومنها «المزيد»)
+     * والتنبيهات وصور المحادثة تُفتح ولا تُرى. ولا شريط علويّ في ملء الشاشة: يعود حين يبلغ المؤشّر أعلاها (2.0.42).
+     */
+    const T = C.T, page = document.documentElement, mode = matchMedia('(display-mode: fullscreen)');
+    const canFull = !!(document.fullscreenEnabled && page.requestFullscreen);
+    let winFull = false;                    // نافذة عصوم في ملء الشاشة (F11): يخبر بها البرنامج، ولا تظهر للصفحة بنفسها
+    const isFull = () => !!document.fullscreenElement || winFull || mode.matches;
+    const goFull = () => page.requestFullscreen().then(() => true, () => false);
+    function endFull() { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); else if (winFull && T && T.exitFull) T.exitFull().catch(() => {}); }
+
+    // الشريط العلوي فيه: المؤشّر عند حافّة الشاشة يُظهره، ونزوله عنه يُخفيه بعد لحظة. ويبقى ما دام فيه خبر تعذّر الاتصال
+    const call = $('call'), bar = $('topbar'); let barT = 0;
+    const hideBar = () => { barT = 0; if (!$('status').classList.contains('bad')) call.classList.remove('tb'); };
+    function showBar(ms) { clearTimeout(barT); barT = ms ? setTimeout(hideBar, ms) : 0; call.classList.add('tb'); }
+    document.addEventListener('pointermove', (e) => {
+      if (e.pointerType === 'touch' || !call.classList.contains('fs')) return;
+      const on = call.classList.contains('tb');
+      if (e.clientY <= 6 || (on && e.clientY <= bar.offsetHeight + 8)) showBar(); else if (on && !barT) barT = setTimeout(hideBar, 500);
+    });
+    page.addEventListener('mouseleave', () => { if (call.classList.contains('tb') && !barT) barT = setTimeout(hideBar, 500); });
+    document.addEventListener('pointerdown', (e) => { if (e.pointerType === 'touch' && e.clientY <= 60 && call.classList.contains('fs')) showBar(4000); });
+    C.on('status', (bad) => { if (call.classList.contains('fs')) showBar(bad ? 0 : 2500); });
+
+    // مربّع واحد يملأ الشاشة: نقرة مزدوجة عليه، وأخرى تعيد ما كان. وتبقى فوقه طلبات الدخول والشرح والتنبيهات
+    let solo = null, soloOwn = false;       // soloOwn: دخلنا ملء الشاشة من أجله، فنخرج منه معه
+    function setSolo(t) {
+      const own = soloOwn; solo = t || null;
+      call.classList.toggle('solo', !!solo);
+      if (!solo) { soloOwn = false; if (own) endFull(); }
+      arrangeSoon();
+    }
+    async function toggleSolo(t) {
+      if (solo) { setSolo(null); return; }
+      if (!canFull && !isFull()) return;
+      soloOwn = !isFull(); setSolo(t);
+      if (soloOwn && !await goFull()) setSolo(null);
+    }
+    function paintFull() {
+      const on = isFull();
+      call.classList.toggle('fs', on);
+      if (on) { if ($('status').classList.contains('bad')) showBar(); } else { clearTimeout(barT); barT = 0; call.classList.remove('tb'); if (solo) setSolo(null); }
+      arrangeSoon(); fitSoon();
+    }
+    document.addEventListener('fullscreenchange', paintFull);
+    if (mode.addEventListener) mode.addEventListener('change', paintFull);
+    if (T && T.onFull) T.onFull((on) => { winFull = on === true; paintFull(); });
 
     // ── الشريط: ما لا يتّسع يُطوى إلى «المزيد»، الأقلّ حاجة أوّلًا ──
     const FOLD = ['c-host', 'c-tools', 'c-members', 'c-react', 'c-chat', 'arrows', 'c-cc', 'c-hand', 'c-screen'];
@@ -142,7 +191,7 @@
         { ico: 'rec', k: 'rec', label: recOn ? __('إيقاف التسجيل وحفظه') : __('تسجيل المكالمة'), sub: !recOn && !may ? __('التسجيل بإذن صاحب المكالمة') : '', disabled: !recOn && !may, on: () => (recOn ? C.stopRec() : C.startRec()) },
         { sep: true },
         { ico: 'layout', k: 'layout', label: __('طريقة العرض'), on: () => layoutMenu() },
-        document.fullscreenEnabled !== false ? { ico: 'full', k: 'full', label: document.fullscreenElement ? __('إنهاء ملء الشاشة') : __('ملء الشاشة'), on: () => { try { if (document.fullscreenElement) document.exitFullscreen(); else $('call').requestFullscreen(); } catch { /* */ } } } : null,
+        document.fullscreenElement || winFull ? { ico: 'full', k: 'full', label: __('إنهاء ملء الشاشة'), on: endFull } : canFull && !isFull() ? { ico: 'full', k: 'full', label: __('ملء الشاشة'), on: goFull } : null,
         document.pictureInPictureEnabled ? { ico: 'pip', k: 'pip', label: document.pictureInPictureElement ? __('إغلاق النافذة الصغيرة') : __('نافذة صغيرة فوق البرامج'), on: () => pip() } : null,
         C.media.fxCan ? { ico: 'bg', k: 'fx', label: __('الخلفيات والمؤثرات'), on: () => showPanel('fx') } : null,
         { sep: true },
@@ -241,6 +290,8 @@
       if (!W || !H || !n) return;
       if (pinned && !vis.includes(pinned)) pinned = null;
       const scr = vis.find((t) => t.classList.contains('screen') && !t.classList.contains('me')) || vis.find((t) => t.classList.contains('screen'));
+      if (solo && !vis.includes(solo)) setSolo(null);        // غادر صاحبه أو ذهب إلى غرفة أخرى
+      if (solo) { for (const t of vis) t.classList.toggle('off', t !== solo); g.classList.toggle('has-screen', !!scr); put(solo, 0, 0, W, H); return; }
       const mode = P.layout || 'auto';
       let big = pinned || (mode !== 'grid' ? scr : null) || null;
       if (!big && n > 1 && (mode === 'spot' || mode === 'side')) { const sp = C.speakerTile(); big = sp && vis.includes(sp) ? sp : vis.find((t) => !t.classList.contains('me')) || vis[0]; }
@@ -362,7 +413,7 @@
         const l = pair && by[pair.localCandidateId]; const relay = !!(l && l.candidateType === 'relay');
         const bad = p.pc.connectionState !== 'connected' ? 2 : lost > 5 || rtt > 400 ? 2 : lost > 1.5 || rtt > 220 ? 1 : 0;
         rows.push(h('div', { class: 'nt' }, h('div', { class: 'nt-h' }, h('b', { dir: 'auto', text: C.nameOf(p) }), h('span', { class: 'nt-q q' + bad, text: bad === 2 ? __('ضعيف') : bad ? __('متوسّط') : __('جيّد') })),
-          h('dl', {}, ...[[__('الطريق'), relay ? (/^turns:/.test(l.url || '') ? __('عبر خادم تمرير على المنفذ 443 (مشفّر)') : __('عبر خادم تمرير (مشفّر)')) : __('مباشر بين الجهازين')], [__('زمن الذهاب والعودة'), rtt ? __('{0} م.ث', rtt) : '…'], [__('الفاقد'), lost.toFixed(1) + '%'], [__('يصلك'), __('{0} ك.ب/ث', rate('in')) + (io.hh ? ` · \u2066${io.w}×${io.hh}\u2069` + (io.fps ? ' · ' + __('{0} صورة/ث', io.fps) : '') : '')], [__('ترسل'), __('{0} ك.ب/ث', rate('out'))]].flatMap(([a, c]) => [h('dt', { text: a }), h('dd', { text: c })]))));
+          h('dl', {}, ...[[__('الطريق'), relay ? (p.road === 'broker' ? __('عبر وسيط عصوم (مشفّر)') : /^turns:/.test(l.url || '') ? __('عبر خادم وسيط على المنفذ 443 (مشفّر)') : __('عبر خادم وسيط (مشفّر)')) : __('مباشر بين الجهازين')], [__('زمن الذهاب والعودة'), rtt ? __('{0} م.ث', rtt) : '…'], [__('الفاقد'), lost.toFixed(1) + '%'], [__('يصلك'), __('{0} ك.ب/ث', rate('in')) + (io.hh ? ` · \u2066${io.w}×${io.hh}\u2069` + (io.fps ? ' · ' + __('{0} صورة/ث', io.fps) : '') : '')], [__('ترسل'), __('{0} ك.ب/ث', rate('out'))]].flatMap(([a, c]) => [h('dt', { text: a }), h('dd', { text: c })]))));
       }
       if (panel !== 'net') return;
       const fx = C.media.fx;
@@ -381,6 +432,6 @@
     C.on('devices', () => { if (panel === 'set') paintSet($('p-set')); });
     C.on('media', () => { if (panel === 'fx') { const v = $('p-fx').querySelector('.fx-v'); if (v) v.classList.toggle('none', !me.cam); } });
 
-    return { h, menu, popup, closeMenu, sw, select, showPanel, togglePanel, get panel() { return panel; }, fit: fitSoon, folded, paintMoreDot, micMenu, camMenu, devItems, devError, testSpeaker, reactions, fly, arrange: arrangeSoon, pinTile, get pinned() { return pinned; }, pip, closePip, paintFx, paintSet, meter };
+    return { h, menu, popup, closeMenu, sw, select, showPanel, togglePanel, get panel() { return panel; }, fit: fitSoon, folded, paintMoreDot, micMenu, camMenu, devItems, devError, testSpeaker, reactions, fly, arrange: arrangeSoon, pinTile, get pinned() { return pinned; }, toggleSolo, setSolo, pip, closePip, paintFx, paintSet, meter };
   };
 })();

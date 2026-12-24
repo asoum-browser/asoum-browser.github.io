@@ -50,6 +50,12 @@
   const sigOf = (tok) => { try { return b64u.dec(String(tok || '')); } catch { return new Uint8Array(0); } };
   /** هل يبدأ المدعوون قبل وصول صاحبها؟ بِتٌّ من بصمة الرابط، فلا يغيّره مدعوّ. */
   const early = (tok) => (N.sha256(cat(sigOf(tok), te.encode('asoum-talk/early/v1')))[0] & 1) === 1;
+  /*
+   * طريقة الاتصال (2.0.42) يختارها منشئ المكالمة: 'direct' مباشر، أو 'server' عبر خادم وسيط، أو 'broker' عبر وسيط عصوم.
+   * وتُعرف من بصمة الرابط نفسه (main/talk.js: mintWay يصنع روابط حتى يقع ما بصمته كذلك): فلا يطول بها الرابط، ولا يغيّرها غير
+   * منشئه، ويعرفها المدعوّ قبل أن يتّصل بأحد، ولو كان صاحبها غائبًا. وكل ما ليس من القيم المخصوصة مباشر (ومنه روابط ما قبلها).
+   */
+  const wayOf = (tok) => { const b = N.sha256(cat(sigOf(tok), te.encode('asoum-talk/way/v1')))[0]; return b < 4 ? 'server' : b < 8 ? 'broker' : 'direct'; };
   const proofMsg = (tok, host, to) => N.sha256(te.encode(`asoum-talk/host/v1|${tok}|${host}|${to}`));
   /** إثبات صاحب المكالمة لعضو بعينه: توقيع بمفتاحها السرّي (عند عصوم الذي أنشأها وحده) على معرّفيهما. */
   function hostProof(key, tok, host, to) { try { return N.bytesToHex(N.schnorr.sign(proofMsg(tok, host, to), key)); } catch { return ''; } }
@@ -58,6 +64,31 @@
     if (!/^[0-9a-f]{128}$/.test(String(proof || ''))) return false;
     try { return N.schnorr.verify(proof, proofMsg(tok, host, to), sigOf(tok).slice(0, 32)); } catch { return false; }
   }
+
+  /*
+   * كلمة صاحب المكالمة يحملها غيره إلى من يأتي بعد خروجه (2.0.42، talk.js: gate وrules): بمفتاح إثباته نفسه، ولهذه الغرفة
+   * ولهذا الغرض (what) وحدهما، فلا يصنعها عضو ولا يغيّر فيها.
+   */
+  const wordMsg = (tok, what, body) => N.sha256(te.encode(`asoum-talk/word/v1|${what}|${tok}|${body}`));
+  function hostSign(key, tok, what, body) { try { return N.bytesToHex(N.schnorr.sign(wordMsg(tok, what, body), key)); } catch { return ''; } }
+  function hostSaid(tok, what, body, sig) {
+    if (!/^[0-9a-f]{128}$/.test(String(sig || ''))) return false;
+    try { return N.schnorr.verify(sig, wordMsg(tok, what, body), sigOf(tok).slice(0, 32)); } catch { return false; }
+  }
+
+  /*
+   * ما بعد # في رابط الدعوة: الغرفة، ومعها حين يكون الدخول مباشرًا إذنُ صاحبها: وقته وتوقيعه (2.0.42). كان في أول صياغة
+   * كلمة «?open» يكتبها أي أحد، فنبّه المستخدم إليها. فمن زاد في الرابط شيئًا بيده، أو غيّر فيه حرفًا، فهو رابط عاديّ
+   * ينتظر صاحبه الإذن (التوقيع يُفحص في talk.js: readGate). وهو بعد # مع الغرفة، فلا يصل إلى خادم الموقع.
+   */
+  function readLink(hash) {
+    const s = String(hash || '').replace(/^#/, ''), m = /^([A-Za-z0-9_-]{86})\.(.*)$/.exec(s);
+    if (!m) return { room: s, gate: null };
+    const g = /^([0-9a-z]{6,11})\.([A-Za-z0-9_-]{86})$/.exec(m[2]);
+    if (!g) return { room: m[1], gate: null };
+    try { return { room: m[1], gate: { o: 1, t: parseInt(g[1], 36), s: N.bytesToHex(b64u.dec(g[2])) } }; } catch { return { room: m[1], gate: null }; }
+  }
+  const linkTail = (g) => { try { return g && g.o === 1 ? `.${g.t.toString(36)}.${b64u.enc(N.hexToBytes(g.s))}` : ''; } catch { return ''; } };
 
   // ── هويّة الجهاز في الغرفة (2.0.41، main/talk.js: deviceKey) ──
   /** معرّف العضو: بصمة مفتاحه العام، فلا يدّعيه إلا من معه سرّه. */
@@ -176,5 +207,5 @@
     }
   }
 
-  window.AsoumSignal = { Signal, roomKeys, linkRoom, b64u, early, hostProof, checkHost, idOf, devProof, checkDev };
+  window.AsoumSignal = { Signal, roomKeys, linkRoom, readLink, linkTail, b64u, early, wayOf, hostProof, checkHost, hostSign, hostSaid, idOf, devProof, checkDev };
 })();
