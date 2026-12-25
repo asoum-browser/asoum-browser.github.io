@@ -25,9 +25,16 @@
     }
     const KIND = { mic: 'audioinput', cam: 'videoinput', spk: 'audiooutput' };
     /** أجهزة نوع: بلا مكرّرات «الافتراضي» و«الاتصالات» في ويندوز. */
-    const list = (k) => devs.filter((d) => d.kind === KIND[k] && d.deviceId !== 'communications' && d.deviceId !== 'default').map((d, i) => ({ id: d.deviceId, label: d.label || (k === 'mic' ? __('مايك {0}', i + 1) : k === 'cam' ? __('كاميرا {0}', i + 1) : __('سماعة {0}', i + 1)) }));
+    const list = (k) => (k === 'cam' && twoWay() ? [FRONT, BACK].map((l) => ({ id: l, label: l })) : devs.filter((d) => d.kind === KIND[k] && d.deviceId !== 'communications' && d.deviceId !== 'default').map((d, i) => ({ id: d.deviceId, label: d.label || (k === 'mic' ? __('مايك {0}', i + 1) : k === 'cam' ? __('كاميرا {0}', i + 1) : __('سماعة {0}', i + 1)) })));
     // الأجهزة تُحفظ بأسمائها: معرّفاتها تتغيّر مع كل تشغيل لعصوم (جلسة المكالمة في الذاكرة)
-    const idOf = (k) => { const d = P[k] && devs.find((x) => x.kind === KIND[k] && x.label === P[k]); return d ? d.deviceId : ''; };
+    const FRONT = __('الكاميرا الأمامية'), BACK = __('الكاميرا الخلفية');
+    /*
+     * الجوال: كاميرتان لا قائمة عدسات (آيفون يعرض لكل عدسة خلفية ومجموعة عدسات اسمًا)، تُفتحان بالجهة، وما بين العدسات
+     * بالتقريب (2.0.43، طلب المستخدم). والبداية بالأمامية في كل مكالمة.
+     */
+    const twoWay = () => C.phone && devs.filter((d) => d.kind === 'videoinput').length > 1;
+    if (C.phone) P.cam = '';
+    const idOf = (k) => { if (k === 'cam' && C.phone) return ''; const d = P[k] && devs.find((x) => x.kind === KIND[k] && x.label === P[k]); return d ? d.deviceId : ''; };
     /** «الافتراضي» في قائمة النظام اسم آخر لجهاز فيها: الجهاز نفسه. */
     const isAlias = (d) => d.deviceId === 'default' || d.deviceId === 'communications';
     const real = (d) => { if (!d || !isAlias(d)) return d; const l = devs.filter((x) => x.kind === d.kind && !isAlias(x)); return l.find((x) => x.label && d.label.includes(x.label)) || l.find((x) => x.groupId && x.groupId === d.groupId) || d; };
@@ -35,10 +42,29 @@
     const sysDef = (k) => { const d = devs.find((x) => x.kind === KIND[k] && x.deviceId === 'default'); return d ? { label: (real(d) || d).label.replace(/^[^-]{2,24} - /, '') } : null; };
     /** اسم الجهاز المستعمل الآن. */
     function current(k) {
+      if (k === 'cam' && twoWay()) return raw.video ? (rear() ? BACK : FRONT) : P.cam || FRONT;
       const t = k === 'mic' ? raw.audio : k === 'cam' ? raw.video : null, of = devs.filter((x) => x.kind === KIND[k]);
       let id = ''; try { id = (t && t.getSettings().deviceId) || ''; } catch { /* */ }
       const d = real(k === 'spk' ? of.find((x) => P.spk && x.label === P.spk) || of.find((x) => x.deviceId === 'default') : of.find((x) => id && x.deviceId === id));
       return (d && d.label) || (t && t.label) || P[k] || (list(k)[0] || {}).label || '';
+    }
+
+    // ── التقريب (2.0.43): ما تتيحه الكاميرا نفسها، بلا قصّ ولا معالجة ──
+    let zoomAt = 0, zoom0 = 0, zoomBusy = false;      // zoom0: ما فُتحت عليه، وهو «1×»
+    /** {min, max, now} بالنسبة إلى ما فُتحت عليه، أو null إن لم تتح الكاميرا التقريب. */
+    function zoom() {
+      const t = raw.video; if (!live(t) || !t.getCapabilities) return null;
+      let c = null, s = {}; try { c = t.getCapabilities().zoom; s = t.getSettings(); } catch { return null; }
+      if (!c || !(c.max > c.min) || !(c.max > 0)) return null;
+      if (!zoom0) zoom0 = s.zoom > 0 ? s.zoom : Math.max(c.min, Math.min(c.max, 1));
+      return { min: c.min / zoom0, max: Math.min(c.max / zoom0, 10), now: (zoomAt || s.zoom || zoom0) / zoom0 };
+    }
+    async function setZoom(v) {
+      const z = zoom(); if (!z) return;
+      zoomAt = Math.max(z.min, Math.min(z.max, v)) * zoom0; emit('zoom');
+      if (zoomBusy) return; zoomBusy = true;            // السحب أسرع من الكاميرا: يُرسل آخر ما وصل إليه
+      try { for (let last = 0; last !== zoomAt && live(raw.video);) { last = zoomAt; await raw.video.applyConstraints(videoWant()); } } catch { /* */ }
+      zoomBusy = false; emit('zoom');
     }
 
     function why(e) {
@@ -51,10 +77,11 @@
     const audioWant = () => { const id = idOf('mic'); const clean = P.raw !== true; return { ...(id ? { deviceId: { exact: id } } : {}), echoCancellation: clean, noiseSuppression: clean && P.noise !== true, autoGainControl: clean }; };
     const videoWant = () => {
       const id = idOf('cam');
-      const h = P.saver ? 360 : P.fx && P.fx !== 'none' ? 720 : 1080;
-      return { ...(id ? { deviceId: { exact: id } } : {}), width: { ideal: Math.round(h * 16 / 9) }, height: { ideal: h }, frameRate: { ideal: P.saver ? 20 : 30 } };
+      const h = P.saver ? 360 : C.phone || (P.fx && P.fx !== 'none') ? 720 : 1080;
+      return { ...(id ? { deviceId: { exact: id } } : {}), ...(C.phone ? { facingMode: P.cam === BACK ? 'environment' : 'user' } : {}), width: { ideal: Math.round(h * 16 / 9) }, height: { ideal: h }, frameRate: { ideal: P.saver ? 20 : C.phone ? 24 : 30 }, ...(zoomAt ? { advanced: [{ zoom: zoomAt }] } : {}) };
     };
     async function open(kinds) {
+      if (kinds.includes('video')) { zoomAt = 0; zoom0 = 0; }
       const want = {}; if (kinds.includes('audio')) want.audio = audioWant(); if (kinds.includes('video')) want.video = videoWant();
       try { return await md.getUserMedia(want); } catch (e) {
         // جهاز محفوظ لم يعد موجودًا: الافتراضي
@@ -98,7 +125,7 @@
       if (!t) return;
       if (raw[kind] && raw[kind] !== t) stop(raw[kind]);
       raw[kind] = t; err[kind] = '';
-      if (kind === 'video') try { t.contentHint = 'motion'; } catch { /* */ }
+      if (kind === 'video') { try { t.contentHint = 'motion'; } catch { /* */ } zoomAt = 0; zoom0 = 0; }
       t.enabled = kind === 'audio' ? me.mic : true;
       t.onended = () => lost(kind, t);
     }
@@ -160,7 +187,7 @@
 
     /** اختيار جهاز من القائمة. */
     async function pick(k, label) {
-      P[k] = label; savePrefs({ [k]: label });
+      P[k] = label; if (!(k === 'cam' && C.phone)) savePrefs({ [k]: label });
       if (k === 'spk') { emit('sink'); return; }
       const kind = k === 'mic' ? 'audio' : 'video';
       if (kind === 'video' && !C.wantCam()) { emit('media'); return; }
@@ -183,8 +210,17 @@
     function sink(el) { if (!canSink || !el) return; const id = idOf('spk'); if ((el.sinkId || '') !== id) { try { el.setSinkId(id).catch(() => {}); } catch { /* */ } } }
 
     // ── إلغاء الضوضاء (denoise-worklet.js) ──
+    /*
+     * مفعّل ابتداءً (2.0.43، طلب المستخدم). ومن لم يختره بنفسه لا يُزعج إن تعذّر: يبقى له تنظيف المتصفّح نفسه.
+     * سياق الصوت قد يقف (سفاري قبل أول لمسة، ومكالمة هاتف واردة)، والمسار الخارج منه صمت: يُرسل المايك نفسه إلى أن يعمل.
+     */
+    const asked = P.noise === true;
+    if (P.noise === undefined) P.noise = P.raw !== true;
     let ns = null;
     let wasm = null;
+    const pickOut = () => { if (!ns || !raw.audio) return; const run = ns.ac.state === 'running', t = run ? ns.track : raw.audio; ns.track.enabled = raw.audio.enabled = me.mic; if (out('audio') !== t) { setOut('audio', t); emit('media'); } if (!run && ns.ac.state !== 'closed') ns.ac.resume().catch(() => {}); };
+    document.addEventListener('pointerdown', () => { if (ns && ns.ac.state !== 'running') ns.ac.resume().catch(() => {}); }, true);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) pickOut(); });
     async function applyNoise() {
       if (!raw.audio) { setOut('audio', null); return; }
       if (P.noise !== true || P.raw === true) {
@@ -193,23 +229,26 @@
       }
       try {
         if (!ns) {
-          wasm = wasm || await (await fetch('rnnoise.wasm?v=2.0.42-my25yxx2')).arrayBuffer();
+          wasm = wasm || await (await fetch('rnnoise.wasm?v=2.0.42-my3kaff9')).arrayBuffer();
           const ac = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
-          await ac.audioWorklet.addModule('denoise-worklet.js?v=2.0.42-my25yxx2');
+          await ac.audioWorklet.addModule('denoise-worklet.js?v=2.0.42-my3kaff9');
           const node = new AudioWorkletNode(ac, 'asoum-denoise', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1], processorOptions: { wasm } });
           const dest = ac.createMediaStreamDestination(); node.connect(dest);
           ns = { ac, node, track: dest.stream.getAudioTracks()[0], src: null };
-          if (ac.state === 'suspended') ac.resume().catch(() => {});
+          ac.onstatechange = pickOut;
+          if (ac.state === 'suspended') { ac.resume().catch(() => {}); await new Promise((r) => setTimeout(r, 60)); }
         }
         if (ns.src) ns.src.disconnect();
         ns.src = ns.ac.createMediaStreamSource(new MediaStream([raw.audio])); ns.src.connect(ns.node);
-        raw.audio.enabled = me.mic; ns.track.enabled = me.mic; setOut('audio', ns.track);
+        raw.audio.enabled = me.mic; ns.track.enabled = me.mic; setOut('audio', ns.ac.state === 'running' ? ns.track : raw.audio);
       } catch (e) {
         ns = null; P.noise = false; setOut('audio', raw.audio);
-        toast(__('تعذّر إلغاء الضوضاء على هذا الجهاز، فبقي الصوت كما هو.'), 4000);
+        if (asked || chose) toast(__('تعذّر إلغاء الضوضاء على هذا الجهاز، فبقي الصوت كما هو.'), 4000);
+        else { try { await raw.audio.applyConstraints({ echoCancellation: true, noiseSuppression: true, autoGainControl: true }); } catch { /* */ } }
       }
     }
-    async function setNoise(v) { P.noise = !!v; if (v) P.raw = false; savePrefs({ noise: P.noise, raw: P.raw === true }); await reopenMic(); }
+    let chose = false;
+    async function setNoise(v) { chose = true; P.noise = !!v; if (v) P.raw = false; savePrefs({ noise: P.noise, raw: P.raw === true }); await reopenMic(); }
     async function setRaw(v) { P.raw = !!v; if (v) P.noise = false; savePrefs({ raw: P.raw, noise: P.noise === true }); await reopenMic(); }
 
     // ── الخلفية (fx-worker.js) ──
@@ -217,7 +256,7 @@
     let fx = null;
     function makeFx() {
       const gen = new MediaStreamTrackGenerator({ kind: 'video' });
-      const w = new Worker('fx-worker.js?v=2.0.42-my25yxx2');
+      const w = new Worker('fx-worker.js?v=2.0.42-my3kaff9');
       const h = { track: gen, ok: false, ms: 0, gl: null, wait: null };
       w.postMessage({ c: 'out', writable: gen.writable }, [gen.writable]);
       w.onmessage = (ev) => {
@@ -294,6 +333,13 @@
       emit('media');
     }
 
+    /** الكاميرا المفتوحة خلفية؟ صورتها لا تُعكس: ما فيها مكتوب يُقرأ (2.0.43). */
+    function rear() {
+      const t = raw.video; if (!t) return false;
+      let f = ''; try { f = t.getSettings().facingMode || ''; } catch { /* */ }
+      return f ? f === 'environment' : /\b(?:back|rear|environment)\b|خلفي/i.test(t.label || '');
+    }
+
     /** لماذا تعذّرت الكاميرا أو المايك، وماذا يفعل المستخدم. */
     function explain(kind) {
       const e = err[kind], v = kind === 'video';
@@ -302,10 +348,15 @@
       if (e === 'busy') return { t: v ? __('تطبيق آخر يستخدم الكاميرا') : __('تطبيق آخر يستخدم المايك'), s: v ? __('أغلق البرامج والصفحات التي قد تستعمل الكاميرا، ثم أعد المحاولة.') : __('أغلق البرامج والصفحات التي قد تستعمل المايك، ثم أعد المحاولة.') };
       if (e === 'none') return { t: v ? __('لا كاميرا في هذا الجهاز') : __('لا مايك في هذا الجهاز'), s: v ? __('صِل كاميرا، ثم أعد المحاولة.') : __('صِل مايك أو سماعة رأس، ثم أعد المحاولة.') };
       if (e === 'system' || (e === 'denied' && app)) return { t: v ? __('النظام يمنع الكاميرا') : __('النظام يمنع المايك'), s: v ? __('في ويندوز: الإعدادات، ثم «الخصوصية والأمان»، ثم «الكاميرا»، واسمح لتطبيقات سطح المكتب.') : __('في ويندوز: الإعدادات، ثم «الخصوصية والأمان»، ثم «الميكروفون»، واسمح لتطبيقات سطح المكتب.') };
-      if (e === 'denied') return { t: v ? __('لم تسمح بالكاميرا') : __('لم تسمح بالمايك'), s: __('اسمح بها من رمز القفل في شريط العنوان، ثم أعد المحاولة.') };
+      if (e === 'denied') {
+        const t = v ? __('الكاميرا غير مسموح بها لهذه الصفحة') : __('المايك غير مسموح به لهذه الصفحة');
+        // سفاري لا يسأل ثانية قبل تحديث الصفحة، وليس في شريطه قفل
+        if (C.ios) return { t, reload: true, s: v ? __('حدّث الصفحة، ثم اختر «سماح» حين يسألك المتصفّح عن الكاميرا. وإن لم يسألك فاسمح بها من إعدادات الموقع في قائمة شريط العنوان.') : __('حدّث الصفحة، ثم اختر «سماح» حين يسألك المتصفّح عن المايك. وإن لم يسألك فاسمح به من إعدادات الموقع في قائمة شريط العنوان.') };
+        return { t, s: v ? __('اضغط الرمز الذي بجانب عنوان الصفحة، واسمح بالكاميرا، ثم أعد المحاولة.') : __('اضغط الرمز الذي بجانب عنوان الصفحة، واسمح بالمايك، ثم أعد المحاولة.') };
+      }
       return { t: v ? __('تعذّر تشغيل الكاميرا') : __('تعذّر تشغيل المايك'), s: __('أعد المحاولة، أو اختر جهازًا آخر.') };
     }
 
-    return { local, raw, err, out, start, syncCam, syncMic, pick, list, current, sysDef, refresh, sink, canSink, setFx, fxCan, setNoise, setRaw, reopenCam, level, close, explain, get fx() { return fx; } };
+    return { local, raw, err, out, start, syncCam, syncMic, pick, list, current, sysDef, refresh, sink, canSink, setFx, fxCan, zoom, setZoom, setNoise, setRaw, reopenCam, level, close, explain, rear, get fx() { return fx; } };
   };
 })();

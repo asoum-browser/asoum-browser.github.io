@@ -1,5 +1,6 @@
 :root { color-scheme: dark; --bg: #0e1014; --bg2: #15181f; --bg3: #1c2029; --bg4: #262b36; --fg: #e6e9ef; --mut: #a8b0bf; --acc: #15803d; --acc-fg: #4ade80; --ok: #22c55e; --bad: #ef4444; --bad-fg: #fca5a5; --warn: #fbbf24; --line: #262b36; --r: 14px; }
 * { box-sizing: border-box; }
+* { touch-action: manipulation; }          /* نقرتان متتابعتان لا تكبّران الصفحة في الجوال */
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 14px/1.5 "Segoe UI", Tahoma, "Noto Sans Arabic", system-ui, sans-serif; overflow-x: hidden; }
 button { font: inherit; color: inherit; }
 [hidden] { display: none !important; }
@@ -16,7 +17,10 @@ small { font-size: 12px; color: var(--mut); }
 .btn .ic { width: 18px; height: 18px; }
 :is(.btn, .round, .arr, .mn, .mem-b, .x, .tl, .dev, .way, .wk-d, .fx-o, .linkbtn, .people, .chipb, .pl-v):focus-visible { outline: 2px solid var(--acc-fg); outline-offset: 2px; }
 input:not([type=checkbox], [type=radio], [type=file]), select { font: inherit; color: var(--fg); background: var(--bg3); border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; width: 100%; outline: none; min-width: 0; }
-select { padding-block: 8px; cursor: pointer; }
+/* سهمها منّا: سفاري يقصّ النصّ في القائمة إن بقي له رسمها */
+select { appearance: none; -webkit-appearance: none; min-height: 40px; padding-block: 8px; padding-inline-end: 34px; cursor: pointer; text-overflow: ellipsis; background: var(--bg3) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='none' stroke='%23a8b0bf' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5'/%3E%3C/svg%3E") no-repeat right 12px center; }
+[dir=rtl] select { background-position: left 12px center; }
+.panel:not(.chat) > *, .lb-panel > * { flex-shrink: 0; }
 input:focus, select:focus { border-color: var(--acc); }
 input:disabled { opacity: .5; cursor: not-allowed; }
 .linkbtn { background: none; border: 0; color: var(--acc-fg); cursor: pointer; padding: 4px 2px; display: inline-flex; align-items: center; gap: 4px; font-size: 13px; }
@@ -210,11 +214,13 @@ input:disabled { opacity: .5; cursor: not-allowed; }
 .rd b { font-weight: 600; }
 
 /* ── المكالمة ── */
-.call { height: 100vh; height: 100dvh; display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto minmax(0, 1fr) auto; background: var(--bg); }
+.call { height: 100vh; height: var(--vh, 100dvh); position: relative; top: var(--vt, 0px); display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto minmax(0, 1fr) auto; background: var(--bg); }
 .topbar { grid-column: 1; grid-row: 1; display: flex; align-items: center; gap: 14px; padding: 10px 14px 0; min-width: 0; height: 46px; }
 .tb-a, .tb-b { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .tb-a { flex: 0 1 auto; }
-.tb-b { flex: 1 1 0; color: var(--mut); font-size: 13px; }
+.tb-b { flex: 1 1 0; color: var(--mut); font-size: 13px; cursor: pointer; border-radius: 8px; }
+.tb-b:focus-visible { outline: 2px solid var(--acc-fg); outline-offset: 2px; }
+.st-full { padding: 11px 14px; line-height: 1.7; }
 .clock { font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .call-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-inline-start: 1px solid #3a4150; padding-inline-start: 10px; font-weight: 600; min-width: 0; }
 .status { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
@@ -229,6 +235,31 @@ input:disabled { opacity: .5; cursor: not-allowed; }
 .tile { position: absolute; background: #000; border-radius: var(--r); overflow: hidden; transition: inset-inline-start .22s, top .22s, width .22s, height .22s; }
 .tile video { width: 100%; height: 100%; object-fit: cover; display: block; }
 .tile.mirror video { transform: scaleX(-1); }
+.tile.mini { z-index: 2; cursor: pointer; box-shadow: 0 6px 22px rgba(0,0,0,.55); outline: 1px solid rgba(255,255,255,.16); }
+.tile.mini :is(.pinb, .tag) { display: none; }
+.tile.zooms { touch-action: none; }
+.zm { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); display: flex; direction: ltr; align-items: center; background: rgba(10,12,16,.62); border-radius: 999px; padding: 3px; z-index: 3; }
+.zm[hidden] { display: none; }
+.zm button { min-width: 38px; height: 38px; border: 0; border-radius: 999px; background: none; color: #fff; font: inherit; font-size: 20px; cursor: pointer; }
+.zm button:disabled { opacity: .35; }
+.zm .zm-n { font-size: 13px; font-weight: 600; min-width: 46px; }
+.zrow { display: flex; align-items: center; gap: 10px; }
+.zrow[hidden] { display: none; }
+.zrow input { flex: 1; min-width: 0; accent-color: var(--acc); }
+.zrow span { min-width: 38px; font-size: 13px; }
+.tile.mini { touch-action: none; user-select: none; -webkit-user-select: none; }
+.tile.mini.drag { transition: none; cursor: grabbing; }
+/* مقبض الحجم: قوس في الزاوية التي نحو وسط الشاشة */
+.grip { display: none; position: absolute; bottom: 0; inset-inline-end: 0; width: 34px; height: 34px; z-index: 3; cursor: nesw-resize; touch-action: none; }
+.tile.mini .grip { display: block; }
+.grip::after { content: ''; position: absolute; bottom: 5px; inset-inline-end: 5px; width: 11px; height: 11px; border: solid rgba(255,255,255,.9); border-width: 0 0 2.5px; border-inline-end-width: 2.5px; border-end-end-radius: 6px; filter: drop-shadow(0 0 2px rgba(0,0,0,.8)); }
+.grip.gs { inset-inline: 0 auto; }
+.grip.gs::after { inset-inline: 5px auto; border-inline-width: 2.5px 0; border-radius: 0; border-end-start-radius: 6px; }
+.grip.gt { bottom: auto; top: 0; }
+.grip.gt::after { bottom: auto; top: 5px; border-block-width: 2.5px 0; border-radius: 0; border-start-end-radius: 6px; }
+.grip.gs.gt::after { border-radius: 0; border-start-start-radius: 6px; }
+[dir=ltr] .grip:is(:not(.gs, .gt), .gs.gt), [dir=rtl] .grip:is(.gs:not(.gt), .gt:not(.gs)) { cursor: nwse-resize; }
+.stage.duo .rec-banner { max-width: calc(100% - 170px); border-radius: 14px; }
 /* الشاشة المشارَكة تُعرض كاملة بلا قصّ */
 .tile.screen video { object-fit: contain; transform: none; }
 .tile .avatar { position: absolute; inset: 0; display: none; place-items: center; background: var(--bg3); color: #fff; }
@@ -313,6 +344,7 @@ input:disabled { opacity: .5; cursor: not-allowed; }
 
 /* ── اللوحة الجانبية ── */
 .side { grid-column: 2; grid-row: 1 / 3; width: 340px; margin: 12px 0 0; margin-inline-end: 12px; background: var(--bg2); border: 1px solid var(--line); border-radius: 18px; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.side.fit { align-self: start; max-height: calc(100% - 12px); }
 .side-h { display: flex; justify-content: space-between; align-items: center; padding: 13px 16px 10px; }
 .side-h b { font-size: 16px; }
 .panel { flex: 1; min-height: 0; overflow: auto; padding: 2px 16px 16px; display: flex; flex-direction: column; gap: 6px; }
@@ -364,7 +396,7 @@ a.dl { color: var(--acc-fg); cursor: pointer; font-size: 13px; }
 .msg .media { display: block; max-width: 100%; max-height: 260px; border-radius: 8px; margin: 4px 0 6px; background: #000; }
 .msg img.media { cursor: zoom-in; }
 .viewer { position: fixed; inset: 0; z-index: 50; background: rgba(0,0,0,.88); display: grid; place-items: center; padding: 20px 20px 72px; }
-.viewer img { max-width: 100%; max-height: calc(100dvh - 92px); object-fit: contain; }
+.viewer :is(img, video) { max-width: 100%; max-height: calc(100dvh - 92px); object-fit: contain; }
 .viewer .v-bar { position: absolute; bottom: 18px; inset-inline: 0; display: flex; gap: 8px; justify-content: center; }
 /* الأعضاء */
 .hp-members { display: flex; flex-direction: column; gap: 2px; }
@@ -464,12 +496,21 @@ a.dl { color: var(--acc-fg); cursor: pointer; font-size: 13px; }
 .no-display :is(#c-screen, #c-swap, #w-screen) { display: none; }
 
 /* ── الصفحة الضيّقة: اللوحة فوق المربّعات، والشريط أهمّ الأزرار وحدها ── */
+/* المكالمة لا تتحرّك من مكانها، وما يُمرَّر فيها يقف عند حدّه (talk.js) */
+body.in-call { position: fixed; inset: 0; overflow: hidden; }
+.msgs, .panel, .pop { overscroll-behavior: contain; }
+/* أقلّ من 16 يكبّر سفاري الصفحة عند الكتابة فيه، فيخرج زرّ «إرسال» من الشاشة */
+@media (pointer: coarse), (max-width: 640px) { input:not([type=checkbox], [type=radio], [type=file]), select, .invite input { font-size: 16px; } .msg .act { opacity: 1; } }
+.call.hush .bar { display: none; }
 @media (max-width: 860px) {
-  .side { position: fixed; inset: 8px 8px 74px; width: auto; max-width: 460px; margin: 0; margin-inline-start: auto; z-index: 20; box-shadow: 0 16px 50px rgba(0,0,0,.6); }
+  .side { position: fixed; inset: calc(var(--vt, 0px) + 8px) 8px auto; height: calc(var(--vh, 100dvh) - 82px); width: auto; max-width: 460px; margin: 0; margin-inline-start: auto; z-index: 20; box-shadow: 0 16px 50px rgba(0,0,0,.6); }
   /* عمود واحد: الاسم وزرّ الدخول قبل طرق الاتصال */
   .lobby-grid { display: flex; flex-direction: column; align-items: stretch; gap: 0; }
   .lb-main { display: contents; }
   .preview { flex: none; }
+  .preview.tall { aspect-ratio: 3 / 4; height: 56vh; align-self: center; max-width: 100%; }
+  .side.fit { inset: auto 8px calc(70px + env(safe-area-inset-bottom)); height: auto; max-height: calc(var(--vh, 100dvh) * .45); }   /* أسفل الشاشة فوق الأزرار، والفيديو ظاهر فوقها */
+  .call.hush .side { height: calc(var(--vh, 100dvh) - 16px); }
   .lobby-side { order: 1; margin-top: 24px; }
   .cw { order: 2; }
 }
@@ -485,7 +526,8 @@ a.dl { color: var(--acc-fg); cursor: pointer; font-size: 13px; }
 @media (max-width: 640px) {
   .topbar { padding: 8px 10px 0; height: 40px; gap: 10px; }
   .stage { padding: 8px; }
-  .bar { padding: 8px 8px calc(10px + env(safe-area-inset-bottom)); gap: 4px; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); }
+  .bar { padding: 8px 8px calc(10px + env(safe-area-inset-bottom)); gap: 6px; display: flex; justify-content: center; }   /* الأزرار صفّ واحد في الوسط: كان عمود المحادثة يضيق عن زرّها فيفيض فوق زرّ المغادرة (2.0.43) */
+  .b-start { display: none; }
   .ctl { gap: 6px; }
   .round { width: 44px; height: 44px; }
   .round.danger { width: 54px; }

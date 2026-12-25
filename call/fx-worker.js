@@ -21,8 +21,8 @@ let R = null;
 const say = (m) => postMessage(m);
 
 const ready = (async () => {
-  const r = await fetch('seg.wasm?v=2.0.42-my25yxx2');
-  if (!r.ok) throw new Error('seg.wasm?v=2.0.42-my25yxx2');
+  const r = await fetch('seg.wasm?v=2.0.42-my3kaff9');
+  if (!r.ok) throw new Error('seg.wasm?v=2.0.42-my3kaff9');
   const { instance } = await WebAssembly.instantiate(await r.arrayBuffer(), {});
   seg = instance.exports; segMem = seg.memory; W = seg.width(); H = seg.height();
   R = glRenderer() || softRenderer();
