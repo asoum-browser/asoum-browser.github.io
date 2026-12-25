@@ -528,6 +528,10 @@ body.in-call { position: fixed; inset: 0; overflow: hidden; }
   .stage { padding: 8px; }
   .bar { padding: 8px 8px calc(10px + env(safe-area-inset-bottom)); gap: 6px; display: flex; justify-content: center; }   /* الأزرار صفّ واحد في الوسط: كان عمود المحادثة يضيق عن زرّها فيفيض فوق زرّ المغادرة (2.0.43) */
   .b-start { display: none; }
+  .ctl, .b-end { display: contents; }      /* والمغادرة آخرها: كان زرّ المحادثة بعدها (ملاحظة المستخدم) */
+  .b-end > * { order: 1; }
+  #c-more { order: 2; }
+  #c-leave { order: 3; }
   .ctl { gap: 6px; }
   .round { width: 44px; height: 44px; }
   .round.danger { width: 54px; }

@@ -297,7 +297,8 @@
       const a = shape(t);
       if (!a) return loose ? [0.01, 99] : [tall ? 0.92 : 1.2, 16 / 9];
       if (a < 0.95) return loose ? [a * 0.72, a * 1.35] : [a * 0.9, a * 1.2];
-      return loose ? [Math.min(1.2, a), 99] : [Math.min(1.2, a), 16 / 9];
+      // كاميرا الحاسوب أفقية: تبقى كاملة بعرضها، ولا يُقصّ جانباها لتكبر (ملاحظة المستخدم)
+      return [a * 0.95, a * (loose ? 1.2 : 1.1)];
     }
     /** أكبر مربّع بشكل صورته في وسط المكان المعطى. */
     function putIn(t, x, y, w, hh, tall, loose) {
@@ -322,7 +323,28 @@
         const area = ws.flat().reduce((s, w) => s + w * hh, 0);
         if (!best || area > best.a * 1.02) best = { a: area, r, h: hh, ws };
       }
+      return mixFit(vis, W, H, R) || best;
+    }
+    /*
+     * أفقية وطولية معًا (حاسوب وجوالات): صفوف متفاوتة الارتفاع، كل صف يملأ العرض. يُجرَّب كل تقسيم بترتيب الأعضاء نفسه،
+     * ويُختار ما يكبّر الجميع بلا أن يطغى أحدهم (مجموع جذور المساحات).
+     */
+    function mixFit(vis, W, H, R) {
+      const n = vis.length, a = vis.map(shape); if (n < 2 || n > 9 || !a.some((x) => x && x < 0.95) || !a.some((x) => x > 1.2)) return null;
+      let best = null;
+      for (let m = 0; m < 1 << (n - 1); m++) {
+        const rows = [[R[0]]]; for (let i = 1; i < n; i++) if (m >> (i - 1) & 1) rows.push([R[i]]); else rows[rows.length - 1].push(R[i]);
+        const hs = rows.map((q) => (W - G * (q.length - 1)) / q.reduce((s, x) => s + (x[0] + x[1]) / 2, 0)), av = H - G * (rows.length - 1);
+        const cap = Math.min(...hs) * 1.7, h2 = hs.map((x) => Math.min(x, cap)), k = Math.min(1, av / h2.reduce((s, x) => s + x, 0)); if (!(k > 0)) continue;
+        const h = h2.map((x) => x * k), ws = rows.map((q, i) => q.map((x) => h[i] * (x[0] + x[1]) / 2)), sc = ws.reduce((s, q, i) => s + q.reduce((t, w) => t + Math.sqrt(w * h[i]), 0), 0);
+        if (!best || sc > best.sc) best = { sc, hs: h, ws };
+      }
       return best;
+    }
+    /** يضع صفوف gridFit في وسط W×H. */
+    function putRows(list, f, W, H) {
+      const hs = f.hs || f.ws.map(() => f.h); let y = (H - hs.reduce((s, x) => s + x, 0) - G * (hs.length - 1)) / 2, i = 0;
+      f.ws.forEach((row, r) => { let x = (W - row.reduce((s, w) => s + w, 0) - G * (row.length - 1)) / 2; for (const w of row) { put(list[i++], x, y, w, hs[r]); x += w + G; } y += hs[r] + G; });
     }
     function arrange() {
       const g = $('grid'); const W = g.clientWidth, H = g.clientHeight;
@@ -344,11 +366,25 @@
       $('stage').classList.toggle('duo', duo);
       for (const t of vis) if (!duo) t.classList.remove('mini');
       if (duo) {
-        const other = vis.find((t) => !t.classList.contains('me')) || vis[0], b = duoBig && vis.includes(duoBig) ? duoBig : other, s = vis.find((t) => t !== b);
+        const lit = mode === 'duo' ? vis.filter((t) => !t.classList.contains('cam-off')) : [], other = (lit.length === 1 && lit[0]) || vis.find((t) => !t.classList.contains('me')) || vis[0], b = duoBig && vis.includes(duoBig) ? duoBig : other, s = vis.find((t) => t !== b);
         for (const t of vis) { t.classList.remove('off', 'pinned'); t.classList.toggle('big', t === b); t.classList.toggle('mini', t === s); }
         g.classList.remove('has-screen');
         putIn(b, 0, 0, W, H, tall, true);
         placeMini(s, W, H);
+        return;
+      }
+      /*
+       * من شغّل كاميرته كبير، والبقية صغار في شريط أسفل الشاشة (2.0.43، طلب المستخدم). وإن كانت كلها مشغّلة أو كلها مطفأة
+       * فالكبير من يتكلّم، كما كان.
+       */
+      const lit = mode === 'duo' && !big && n > 1 ? vis.filter((t) => !t.classList.contains('cam-off')) : [];
+      if (lit.length && lit.length < n) {
+        const dim = vis.filter((t) => t.classList.contains('cam-off')), m = dim.length, wide1 = W / H > 1.15;
+        const sh = Math.max(56, Math.min(wide1 ? 110 : 84, H * 0.16)), w1 = Math.min(sh * 1.35, (W - G * (m - 1)) / m), top = H - sh - G, f = gridFit(lit, W, top);
+        for (const t of vis) { t.classList.toggle('big', lit.includes(t)); t.classList.remove('off', 'pinned'); }
+        g.classList.remove('has-screen');
+        if (f) putRows(lit, f, W, top);
+        dim.forEach((t, i) => put(t, (W - m * w1 - G * (m - 1)) / 2 + i * (w1 + G), H - sh, w1, sh));
         return;
       }
       if (!big && n > 1 && (mode === 'spot' || mode === 'side' || mode === 'duo')) { const sp = C.speakerTile(); big = sp && vis.includes(sp) ? sp : vis.find((t) => !t.classList.contains('me')) || vis[0]; }
@@ -356,8 +392,7 @@
       g.classList.toggle('has-screen', !!scr);
       if (!big || n === 1) {
         const f = gridFit(vis, n === 1 ? Math.min(W, 1100) : W, H); if (!f) return;
-        let y = (H - f.r * f.h - G * (f.r - 1)) / 2, i = 0;
-        for (const row of f.ws) { let x = (W - row.reduce((s, w) => s + w, 0) - G * (row.length - 1)) / 2; for (const w of row) { put(vis[i++], x, y, w, f.h); x += w + G; } y += f.h + G; }
+        putRows(vis, f, W, H);
         return;
       }
       const rest = vis.filter((t) => t !== big);
@@ -536,7 +571,7 @@
         C.phone ? h('div', { class: 'zrow', hidden: true }, h('label', { class: 'lbl', for: 's-zoom', text: __('التقريب') }), h('input', { type: 'range', id: 's-zoom', dir: 'ltr', step: '0.05', on: { input: (e) => M.setZoom(+e.target.value) } }), h('span', { id: 's-zoom-n', dir: 'ltr' })) : null,
         M.fxCan ? h('button', { type: 'button', class: 'btn', text: __('الخلفيات والمؤثرات'), on: { click: () => C.openFx() } }) : null,
         sw(__('توفير البيانات'), P.saver === true, (v) => { P.saver = v; savePrefs({ saver: v }); M.reopenCam(); C.emit('quality'); }, __('صورة أصغر في الإرسال والاستقبال، للشبكات البطيئة وباقات الجوال'), 's-saver'),
-        sw(__('صورتي معكوسة عندي كالمرآة'), P.mirror !== false, (v) => { P.mirror = v; savePrefs({ mirror: v }); C.emit('mirror'); }, __('الآخرون يرونها غير معكوسة'), 's-mirror'),
+        sw(__('صورتي معكوسة عندي كالمرآة'), P.mirror !== false, (v) => { P.mirror = v; savePrefs({ mirror: v }); C.emit('mirror'); }, C.phone ? __('للكاميرا الأمامية وحدها، والآخرون يرونها غير معكوسة') : __('الآخرون يرونها غير معكوسة'), 's-mirror'),
         h('b', { class: 'hp-sub', text: __('عام') }),
         sw(__('أصوات التنبيه'), P.sounds !== false, (v) => { P.sounds = v; savePrefs({ sounds: v }); }, __('عند طلب الدخول ورفع اليد وانتهاء المؤقّت'), 's-sounds')
       ].filter(Boolean));

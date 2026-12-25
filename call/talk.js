@@ -56,20 +56,50 @@
   }
 
   // ── الغرفة ───────────────────────────────────────────────
-  const link = S.readLink(location.hash);
-  let room = link.room;       // يتبدّل قبل الدخول وحده: إن غيّر منشئ المكالمة طريقة الاتصال (moveRoom)
   const ss = {
     get: (k) => { try { return sessionStorage.getItem(k); } catch { return null; } },
     set: (k, v) => { try { sessionStorage.setItem(k, v); } catch { /* */ } },
     del: (k) => { try { sessionStorage.removeItem(k); } catch { /* */ } }
   };
   /*
+   * رابط قصير (2.0.43، signal.js: codeOf): يُسأل عن رابط الغرفة الذي هو اسمه، ثم تُحمَّل الصفحة به. وما وصل يُذكر في هذا
+   * التبويب وحده، فيبقى القصير في شريط العنوان ويعمل بعد تحديث الصفحة.
+   */
+  const code = S.codeIn(location.hash);
+  const link = S.readLink((code && ss.get('asoumTalkLink:' + code)) || location.hash);
+  let room = link.room;       // يتبدّل قبل الدخول وحده: إن غيّر منشئ المكالمة طريقة الاتصال (moveRoom)
+  if (!T) addEventListener('hashchange', () => { if (!(window.__asoumTalk && window.__asoumTalk.joined)) location.reload(); });      // رابط آخر لُصق في التبويب نفسه
+  /*
    * المكالمات يُنشئها عصوم وحده (2.0.40): الرابط توقيع عصوم وسرّ الغرفة يُشتقّ منه (signal.js: linkRoom). الصفحة لا
    * تنشئ غرفة: في عصوم تطلبها من العملية الرئيسية (talk-mint.js)، وفي متصفّح آخر تقول إن المكالمات تُنشأ من عصوم.
    * ورابط لم يوقّعه عصوم (مختلَق، أو ناقص، أو من نسخة قديمة) لا يُدخَل به. ولا يُطلب مايك ولا كاميرا قبل رابط صالح.
    */
   // صفحة بداية المكالمات (home.js): تبويب بلا غرفة في عصوم
+  window.AsoumRelays = RELAYS;
   if (T && boot.home) { window.AsoumTalkHome({ T, $, __, toast }); return; }
+  if (code && S.codeIn(room) === code) { openCode(); return; }
+  /** ينتظر بطاقة الرمز القصير، ويقول ما ينتظره. */
+  async function openCode() {
+    $('lobby').hidden = true; $('notice').hidden = false; document.title = __('اتصال عصوم');
+    const say = (t, s) => { $('notice-t').textContent = t; $('notice-s').textContent = s; };
+    say(__('تُفتح المكالمة…'), '');
+    let net = 0; const t0 = Date.now();
+    const tick = setInterval(() => {
+      const w = Date.now() - t0;
+      if (w > 9000 && !net) say(__('لا يصل هذا الجهاز إلى خوادم التعارف'), __('تأكّد من اتصالك بالإنترنت. تُعاد المحاولة وحدها.'));
+      else if (w > 5000 && net) say(__('بانتظار صاحب المكالمة…'), __('تُفتح المكالمة وحدها حين يصل. وإن طال الانتظار فتأكّد أن الرابط كامل.'));
+    }, 500);
+    if (T && T.home) { $('notice-a').hidden = false; $('notice-home').onclick = () => { T.home().catch(() => {}); }; }
+    let relays = null; if (T && T.info) try { relays = (await T.info()).relays; } catch { /* */ }
+    S.resolve(code, relays || RELAYS, (c) => {
+      clearInterval(tick);
+      const l = c.room + S.linkTail(c.gate);
+      if (T && T.resolved) { T.resolved(l).catch(() => {}); return; }
+      ss.set('asoumTalkLink:' + code, l);
+      if (ss.get('asoumTalkLink:' + code) !== l) history.replaceState(null, '', location.pathname + location.search + '#' + l);      // متصفّح يمنع التخزين
+      location.reload();
+    }, (s) => { net = s.open; }).catch(() => { clearInterval(tick); say(__('رابط المكالمة غير صالح'), ''); });
+  }
   let secret = S.linkRoom(room);
   if (!secret) {
     if (!room && T && T.newCall) { T.newCall().catch(() => {}); return; }
@@ -91,6 +121,8 @@
   if (/[?&](?:new|go)=/.test(location.search)) { try { const q = new URLSearchParams(location.search); q.delete('new'); q.delete('go'); const qs = q.toString(); history.replaceState(null, '', location.pathname + (qs ? '?' + qs : '') + location.hash); } catch { /* */ } }
   const isHost = !!boot.host || !!(T && ss.get('asoumTalkHost') === room);
   let hostKey = (boot.host && boot.host.key) || '';
+  // الرابط الذي يُعرض: القصير عند صاحبها ومن دخل به. ومن دخل بطويل (قد يكون صاحبها على نسخة لا تعرف القصير) يبقى له
+  const short = !!code || !!boot.short || !!(isHost && hostKey);
   const mayStart = S.early(room);   // يبدأ المدعوون قبل وصول صاحبها (بِتٌّ من الرابط نفسه، ويبقى إن تبدّل)
   let way = S.wayOf(room);          // طريقة الاتصال التي اختارها منشئها: direct | server | broker (من الرابط نفسه)
   /*
@@ -228,7 +260,7 @@
   /** رابط الدعوة: معه إذن صاحبها ما دام الدخول مباشرًا. ويظهر في شريط العنوان، وفي عصوم فتحه مرّة أخرى يعود إلى هذا التبويب. */
   let invite = '', sentLink = false;
   function paintInvite(again) {
-    const h1 = '#' + room + (mayStart ? '' : S.linkTail(isHost ? myGate() : gate)), l = INVITE_BASE + h1;
+    const h1 = short ? '#' + S.codeOf(room) : '#' + room + (mayStart ? '' : S.linkTail(isHost ? myGate() : gate)), l = INVITE_BASE + h1;
     if (l === invite) { if (again) $('invite').value = l; return false; }
     invite = l; $('invite').value = l;
     try { if (T && T.setRoom) T.setRoom(l); else if (location.hash !== h1) history.replaceState(null, '', location.pathname + location.search + h1); } catch { /* */ }
@@ -240,6 +272,30 @@
     const g = myGate();
     if (paintInvite() && isOpen() && (sentLink || joined)) toast(__('تغيّر رابط الدعوة. أرسل الجديد لمن لم يدخل بعد.'), 6000, { label: __('نسخ'), on: () => copy(invite) });
     if (g && signal) signal.send({ type: 'gate', from: me.id, g, gl: 1 }).catch(() => {});
+    keepCard();
+  }
+  /*
+   * بطاقة الرابط القصير. من يسأل عنها يجيبه صاحبها حالًا، وإلا فأحد من في المكالمة. وتُحفظ في المرحِّلات إن كانت تبدأ في
+   * غيابه (مباشر، أو «يبدأ المدعوون قبل وصولي»). وما حُفظ ثم صار بإذنه يُحفظ مكانه أنه بإذنه.
+   */
+  let cardT = 0, cardAt = 0, carded = '';
+  function sayCard() { cardAt = Date.now(); const g = isHost ? myGate() : gate; if (signal) signal.send({ type: 'card', r: room, g: g || undefined }, true).catch(() => {}); }
+  function onSide(m) {
+    if (!m || typeof m !== 'object') return;
+    if (m.type === 'card') { cardAt = Date.now(); clearTimeout(cardT); cardT = 0; return; }
+    if (m.type !== 'ask' || cardT || Date.now() - cardAt < 1200) return;
+    if (isHost) { sayCard(); return; }
+    const on = joined ? [...peers.values()].filter((p) => p.dcOpen) : [];
+    if (on.length) cardT = setTimeout(() => { cardT = 0; sayCard(); }, 900 + 500 * on.filter((p) => p.id < me.id).length);
+  }
+  function keepCard() {
+    if (!isHost || !hostKey || !signal) return;
+    const g = myGate(), was = ss.get('asoumTalkCard:' + room) || (policy.card ? '1' : '');
+    if (!mayStart && !(g && g.o === 1) && !was) return;
+    const k = room + '|' + (g ? g.t : 0); if (carded === k) return; carded = k;
+    const s0 = signal; ss.set('asoumTalkCard:' + room, '1'); if (!policy.card) { policy.card = true; savePolicy(); }
+    if (T && T.saveState) { clearTimeout(saveT); T.saveState(ss.get('asoumTalkState:' + room) || '').catch(() => {}); }      // الآن لا بعد لحظة: ما في البطاقة هو ما عند صاحبها ولو أغلق التبويب فورًا
+    S.cardEvent(room, g, hostKey).then((e) => { if (signal === s0) s0.keep(e); }).catch(() => { carded = ''; });
   }
   let hostId = null;         // عند غير صاحبها: معرّف صاحب المكالمة
   let hostSure = false;      // أثبت أنه صاحبها بتوقيعه (2.0.41)؛ وإلا فكما أعلن نفسه (نسخة أقدم)
@@ -505,7 +561,7 @@
     room = r.room; secret = next; hostKey = r.key || ''; way = S.wayOf(room);
     bare = mayShow(); via = null;
     if (isKey(r.sk)) { dev = r.sk; me.id = S.idOf(dev); }
-    hi1 = null; gate = null; rules = null; rulesKey = '';
+    hi1 = null; gate = null; rules = null; rulesKey = ''; policy.card = false;
     admitted = new Set(); cert.clear(); denied.clear(); guestNums.clear();
     if (ss.get('asoumTalkHost')) ss.set('asoumTalkHost', room);
     if (kept) ss.set('asoumTalkMedia:' + room, kept);
@@ -537,6 +593,8 @@
         }
       });
       signal.start();
+      if (short || isHost) signal.listen(S.codeOf(room), onSide).catch(() => {});
+      carded = ''; keepCard();
     })().finally(() => { sigP = null; }));
   }
   function closeSignal() { const x = signal; signal = null; sigAt = 0; gateLive = false; if (x) setTimeout(() => { try { x.close(); } catch { /* */ } }, 300); }
@@ -2346,8 +2404,8 @@
     g.fillStyle = '#0e1014'; g.fillRect(0, 0, W, H);
     const tiles = [...$('grid').children].filter((t) => t.classList.contains('tile') && !t.classList.contains('away'));
     for (let [t, x, y, w, hh] of recLayout(tiles, W, H)) {
-      // صورة الجوال الطولية تبقى طولية في الفيديو
-      { const q = t.querySelector('video'); if (q && q.videoWidth && q.videoWidth < q.videoHeight && !t.classList.contains('cam-off')) { const w2 = Math.min(w, hh * q.videoWidth / q.videoHeight * 1.2); x += (w - w2) / 2; w = w2; } }
+      // كل صورة بشكلها في الفيديو: طولية من الجوال، وأفقية من الحاسوب
+      { const q = t.querySelector('video'); if (q && q.videoWidth && q.videoHeight && !t.classList.contains('cam-off') && !t.classList.contains('screen')) { const a = q.videoWidth / q.videoHeight, w2 = Math.min(w, hh * a * 1.15), h2 = Math.min(hh, w / a * 1.06); x += (w - w2) / 2; w = w2; y += (hh - h2) / 2; hh = h2; } }
       g.save();
       g.beginPath(); if (g.roundRect) g.roundRect(x, y, w, hh, 12); else g.rect(x, y, w, hh); g.clip();
       g.fillStyle = '#1c2029'; g.fillRect(x, y, w, hh);
@@ -2580,5 +2638,5 @@
   // متصفّحات الجوال بلا getDisplayMedia: يُخفى زرّ مشاركة الشاشة
   if (!navigator.mediaDevices || typeof navigator.mediaDevices.getDisplayMedia !== 'function') document.body.classList.add('no-display');
 
-  window.__asoumTalk = { bye, peers, me, get joined() { return joined; }, sendFile, leave, get room() { return room; }, get invite() { return invite; }, get gate() { return gate; }, isHost, get policy() { return policy; }, get hostId() { return hostId; }, get guests() { return Object.fromEntries(guestNums); }, withTls, takePeerIce, get turnIce() { return turnIce; }, get way() { return way; }, get bare() { return bare; }, get via() { return via; }, get broker() { return bk; }, findRelay, scrub, plainCand, setWay: (w) => setWay(w), askCredit: () => askCredit(), relayNow: (id) => (peers.has(id) ? useRelay(peers.get(id), true) : Promise.resolve(false)), knocks, admit, deny, may, kick, unban, setOne, setAll, get knockState() { return knockState; }, startRec, stopRec, get recording() { return !!rec; }, ui, tools, cc, media, C, P, get hostSure() { return hostSure; }, get speaker() { return speaker; }, setHand, admitted, cert };
+  window.__asoumTalk = { get long() { return INVITE_BASE + '#' + room + (mayStart ? '' : S.linkTail(isHost ? myGate() : gate)); }, bye, peers, me, get joined() { return joined; }, sendFile, leave, get room() { return room; }, get invite() { return invite; }, get gate() { return gate; }, isHost, get policy() { return policy; }, get hostId() { return hostId; }, get guests() { return Object.fromEntries(guestNums); }, withTls, takePeerIce, get turnIce() { return turnIce; }, get way() { return way; }, get bare() { return bare; }, get via() { return via; }, get broker() { return bk; }, findRelay, scrub, plainCand, setWay: (w) => setWay(w), askCredit: () => askCredit(), relayNow: (id) => (peers.has(id) ? useRelay(peers.get(id), true) : Promise.resolve(false)), knocks, admit, deny, may, kick, unban, setOne, setAll, get knockState() { return knockState; }, startRec, stopRec, get recording() { return !!rec; }, ui, tools, cc, media, C, P, get hostSure() { return hostSure; }, get speaker() { return speaker; }, setHand, admitted, cert };
 })();
