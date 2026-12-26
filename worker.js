@@ -73,7 +73,7 @@ export class Room extends DurableObject {
     this.ctx.acceptWebSocket(ws);
     ws.serializeAttachment({ n });
     this.by.set(n, ws);
-    ws.send(JSON.stringify({ you: n }));
+    ws.send(JSON.stringify({ you: n, v: 2 }));       // v2: يوزّع على الجميع
     return new Response(null, { status: 101, webSocket: mine });
   }
   /** يُبلَّغ العدّاد بما استُهلك. يعيد مجموع اليوم. */
@@ -97,6 +97,11 @@ export class Room extends DurableObject {
       const q = to.get(n); if (q) { q.len += len; q.at.push(o, len); } else to.set(n, { len, at: [o, len] });
       o += len;
     }
+    /*
+     * 0: إلى كل من في هذه الغرفة (موزّع الصورة، renderer/talk/fan.js): يرسل الجهاز مرّة واحدة ويُنسخ هنا. الغرفة لمكالمة
+     * واحدة، فلا يصل شيء إلى غيرها. والمرسَل من الوسيط لا يُحسب من الرصيد.
+     */
+    if (to.size === 1 && to.has(0)) { for (const [n, d] of this.by) if (n !== a.n) { try { d.send(m); } catch { this.by.delete(n); } } if (Date.now() - this.told > 45000) this.ctx.waitUntil(this.check()); return; }
     for (const [n, q] of to) {
       const d = this.by.get(n);
       if (!d || n === a.n && this.by.size > 1) continue;
