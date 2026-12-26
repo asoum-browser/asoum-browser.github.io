@@ -474,7 +474,7 @@
     ss.set('asoumTalkIn', room);
     knockState = null; lobbyPanel('');
     waitDismissed = false; $('lobby').hidden = true; $('call').hidden = false; $('ended').hidden = true;
-    joined = true; t0Call = Date.now(); begun = true;
+    joined = true; t0Call = Date.now(); begun = true; openFan();
     $('pv').srcObject = null;
     addMyTile(); fitView();
     if (me.comp) { me.mic = false; me.cam = false; media.syncMic(); media.syncCam(); }
@@ -1408,7 +1408,7 @@
       if (isHost) sendTo(p, policyMsg(p));
       if (rec) sendTo(p, { t: 'rec', on: true });
       if (cc.keeping) sendTo(p, { t: 'txt', on: true });
-      sendTo(p, myState()); tools.hello(p);
+      sendTo(p, myState()); tools.hello(p); fan.helloTo(p);
       renderStatus(); feed(p); applyQuality();
     };
     p.dc.onclose = () => { p.dcOpen = false; };
@@ -1515,7 +1515,7 @@
   /** يضع صوتي وصورتي في قسميهما عند عضو: لا شيء لمن في غرفة مصغّرة أخرى، ولا صورة في المكالمة الصوتية. */
   function feed(p) {
     const near = C.same(p.id);
-    const want = { audio: near && !me.comp ? media.out('audio') : null, video: near && !audioOnly ? videoOut() : null };
+    const want = { audio: near && !me.comp ? media.out('audio') : null, video: near && !audioOnly && !(p.fanTx && !screen) ? videoOut() : null };      // fanTx: تصله من الموزّع (fan.js)
     const jobs = [];
     for (const k of ['audio', 'video']) {
       const tx = p.pc.getTransceivers().find((x) => !x.stopped && x.receiver.track && x.receiver.track.kind === k);
@@ -1523,7 +1523,21 @@
     }
     return Promise.all(jobs);
   }
-  function feedAll() { for (const p of peers.values()) feed(p); applyQuality(); }
+  function feedAll() { for (const p of peers.values()) feed(p); applyQuality(); fan.tick(); }
+  /*
+   * موزّع الصورة (fan.js): في طريقتي الوسيط، ومن ثلاثة فأكثر. لا مع الغرف المصغّرة (من في غرفة أخرى لا تُرسل إليه)، ولا مع
+   * المشاركة (الشاشة بدقّتها في طرقها). والمكالمة المباشرة تبقى مباشرة كما اختيرت.
+   */
+  const FAN_HOST = /^wss:\/\/asoum-broker\.qiraa112233\.workers\.dev\/r\/[0-9a-f]{32}\?t=[0-9a-z]{1,12}&s=[A-Za-z0-9_-]{86}$/, FAN_TEST = /^ws:\/\/127\.0\.0\.1:\d+\/r\/[0-9a-f]{32}\?/;
+  const fan = window.AsoumFan({
+    peers, sendTo, phone: PHONE, saver: () => P.saver === true,
+    camera: () => (joined && me.cam && !screen && !audioOnly ? media.out('video') : null),
+    allowed: () => joined && way !== 'direct' && !audioOnly && peers.size >= 2 && [...peers.values()].every((p) => C.same(p.id)),
+    okUrl: (u) => FAN_HOST.test(u) || (location.protocol !== 'https:' && FAN_TEST.test(u)),
+    changed: (p) => { if (peers.get(p.id) !== p) return; feed(p); applyQuality(); layout(); reportSoon(); }
+  });
+  C.vid = (t) => t.fan || t.querySelector('video');
+  function openFan() { if (way !== 'direct' && T && T.fan) T.fan().then((r) => { if (joined && r && r.ok) fan.setUrl(r.url); }).catch(() => {}); }
 
   function applyQuality() {
     const n = peers.size;
@@ -1574,7 +1588,7 @@
   function reportWants() {
     for (const p of peers.values()) {
       if (!p.dcOpen || !p.tile) continue;
-      const v = p.tile.querySelector('video');
+      const v = C.vid(p.tile);
       const px = Math.round(((v && v.clientHeight) || 0) * (window.devicePixelRatio || 1));
       if (!px) continue;
       const want = Math.min(P.saver ? 360 : PHONE ? 1080 : 2160, BUCKETS.find((b) => b >= px) || 2160);
@@ -1590,7 +1604,7 @@
   function dropPeer(id, quiet = false) {
     const p = peers.get(id);
     if (!p) return;
-    peers.delete(id);
+    peers.delete(id); fan.left(p);
     try { p.pc.close(); } catch { /* */ }
     closeLanes(p.fxOut); closeLanes(p.fxIn); p.fxRecv.clear();
     if (p.tile) p.tile.remove();
@@ -1770,7 +1784,7 @@
     let m;
     try { m = JSON.parse(data); } catch { return; }
     if (!m || typeof m !== 'object') return;
-    if (tools.onData(p, m)) return;
+    if (tools.onData(p, m) || fan.onData(p, m)) return;
     if (m.t === 'hi') {
       const first = !p.hi, back = was.has(p.id); was.add(p.id);
       p.hi = true;
@@ -2338,7 +2352,7 @@
     if (!joined) return;
     const recorded = (!!rec && !byHand()) || recSaved || cc.keeping;
     cc.leave(); stopRec();
-    joined = false; entering = 0;
+    joined = false; entering = 0; fan.setUrl('');
     ss.del('asoumTalkIn');
     wasMay = null; me.hand = 0; lastState = '';
     for (const b of ['c-mic', 'c-cam', 'c-screen']) $(b).classList.remove('locked');
@@ -2405,11 +2419,11 @@
     const tiles = [...$('grid').children].filter((t) => t.classList.contains('tile') && !t.classList.contains('away'));
     for (let [t, x, y, w, hh] of recLayout(tiles, W, H)) {
       // كل صورة بشكلها في الفيديو: طولية من الجوال، وأفقية من الحاسوب
-      { const q = t.querySelector('video'); if (q && q.videoWidth && q.videoHeight && !t.classList.contains('cam-off') && !t.classList.contains('screen')) { const a = q.videoWidth / q.videoHeight, w2 = Math.min(w, hh * a * 1.15), h2 = Math.min(hh, w / a * 1.06); x += (w - w2) / 2; w = w2; y += (hh - h2) / 2; hh = h2; } }
+      { const q = C.vid(t); if (q && q.videoWidth && q.videoHeight && !t.classList.contains('cam-off') && !t.classList.contains('screen')) { const a = q.videoWidth / q.videoHeight, w2 = Math.min(w, hh * a * 1.15), h2 = Math.min(hh, w / a * 1.06); x += (w - w2) / 2; w = w2; y += (hh - h2) / 2; hh = h2; } }
       g.save();
       g.beginPath(); if (g.roundRect) g.roundRect(x, y, w, hh, 12); else g.rect(x, y, w, hh); g.clip();
       g.fillStyle = '#1c2029'; g.fillRect(x, y, w, hh);
-      const v = t.querySelector('video');
+      const v = C.vid(t);
       const off = t.classList.contains('cam-off') || document.body.classList.contains('audio-only') || !v || v.readyState < 2 || !v.videoWidth;
       if (!off) {
         const vw = v.videoWidth, vh = v.videoHeight;
@@ -2638,5 +2652,5 @@
   // متصفّحات الجوال بلا getDisplayMedia: يُخفى زرّ مشاركة الشاشة
   if (!navigator.mediaDevices || typeof navigator.mediaDevices.getDisplayMedia !== 'function') document.body.classList.add('no-display');
 
-  window.__asoumTalk = { get long() { return INVITE_BASE + '#' + room + (mayStart ? '' : S.linkTail(isHost ? myGate() : gate)); }, bye, peers, me, get joined() { return joined; }, sendFile, leave, get room() { return room; }, get invite() { return invite; }, get gate() { return gate; }, isHost, get policy() { return policy; }, get hostId() { return hostId; }, get guests() { return Object.fromEntries(guestNums); }, withTls, takePeerIce, get turnIce() { return turnIce; }, get way() { return way; }, get bare() { return bare; }, get via() { return via; }, get broker() { return bk; }, findRelay, scrub, plainCand, setWay: (w) => setWay(w), askCredit: () => askCredit(), relayNow: (id) => (peers.has(id) ? useRelay(peers.get(id), true) : Promise.resolve(false)), knocks, admit, deny, may, kick, unban, setOne, setAll, get knockState() { return knockState; }, startRec, stopRec, get recording() { return !!rec; }, ui, tools, cc, media, C, P, get hostSure() { return hostSure; }, get speaker() { return speaker; }, setHand, admitted, cert };
+  window.__asoumTalk = { fan, get long() { return INVITE_BASE + '#' + room + (mayStart ? '' : S.linkTail(isHost ? myGate() : gate)); }, bye, peers, me, get joined() { return joined; }, sendFile, leave, get room() { return room; }, get invite() { return invite; }, get gate() { return gate; }, isHost, get policy() { return policy; }, get hostId() { return hostId; }, get guests() { return Object.fromEntries(guestNums); }, withTls, takePeerIce, get turnIce() { return turnIce; }, get way() { return way; }, get bare() { return bare; }, get via() { return via; }, get broker() { return bk; }, findRelay, scrub, plainCand, setWay: (w) => setWay(w), askCredit: () => askCredit(), relayNow: (id) => (peers.has(id) ? useRelay(peers.get(id), true) : Promise.resolve(false)), knocks, admit, deny, may, kick, unban, setOne, setAll, get knockState() { return knockState; }, startRec, stopRec, get recording() { return !!rec; }, ui, tools, cc, media, C, P, get hostSure() { return hostSure; }, get speaker() { return speaker; }, setHand, admitted, cert };
 })();

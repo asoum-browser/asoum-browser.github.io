@@ -233,7 +233,8 @@ input:disabled { opacity: .5; cursor: not-allowed; }
 .stage { position: relative; grid-column: 1; grid-row: 2; padding: 10px 14px; min-height: 0; min-width: 0; }
 .grid { position: relative; height: 100%; }
 .tile { position: absolute; background: #000; border-radius: var(--r); overflow: hidden; transition: inset-inline-start .22s, top .22s, width .22s, height .22s; }
-.tile video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.tile video, .fanv { width: 100%; height: 100%; object-fit: cover; display: block; }
+.fanv { position: absolute; inset: 0; }
 .tile.mirror video { transform: scaleX(-1); }
 .tile.mini { z-index: 2; cursor: pointer; box-shadow: 0 6px 22px rgba(0,0,0,.55); outline: 1px solid rgba(255,255,255,.16); }
 .tile.mini :is(.pinb, .tag) { display: none; }
@@ -265,7 +266,7 @@ input:disabled { opacity: .5; cursor: not-allowed; }
 .tile .avatar { position: absolute; inset: 0; display: none; place-items: center; background: var(--bg3); color: #fff; }
 .tile .avatar b { width: min(38%, 104px); aspect-ratio: 1; border-radius: 50%; background: hsl(var(--h, 145) 42% 34%); display: grid; place-items: center; font-size: clamp(18px, 3.4vw, 44px); font-weight: 600; }
 .tile.cam-off .avatar, body.audio-only .tile .avatar { display: grid; }
-.tile.cam-off video, body.audio-only .tile video { visibility: hidden; }
+.tile.cam-off video, .tile.cam-off .fanv, body.audio-only .tile :is(video, .fanv) { visibility: hidden; }
 .tile.away, .tile.off { display: none; }
 .tile.weak { outline: 2px dashed rgba(255,255,255,.2); outline-offset: -2px; }
 .tile::after { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; box-shadow: inset 0 0 0 0 var(--acc-fg); transition: box-shadow .15s; }
@@ -340,7 +341,7 @@ input:disabled { opacity: .5; cursor: not-allowed; }
 .call.solo :is(.topbar, .bar, .side, .pinb) { display: none; }
 .call.solo .stage { grid-area: 1 / 1 / -1 / -1; padding: 0; }
 .call.solo .tile { border-radius: 0; }
-.call.solo .tile video { object-fit: contain; }
+.call.solo .tile :is(video, .fanv) { object-fit: contain; }
 
 /* ── اللوحة الجانبية ── */
 .side { grid-column: 2; grid-row: 1 / 3; width: 340px; margin: 12px 0 0; margin-inline-end: 12px; background: var(--bg2); border: 1px solid var(--line); border-radius: 18px; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }

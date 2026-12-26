@@ -292,7 +292,7 @@
      * المربّع بشكل صورته (2.0.43): كاميرا الجوال طولية وكاميرا الحاسوب عرضية، فلا تُقصّ الأولى مربّعًا. لكل صورة مدى
      * لنسبة عرضها إلى ارتفاعها، ومن كاميرته مطفأة يقبل كل شكل. loose: للصورة الكبيرة، يُقبل قصّ أكثر لتملأ مكانها.
      */
-    function shape(t) { const v = t.querySelector('video'); return !t.classList.contains('cam-off') && v && v.videoWidth && v.videoHeight ? v.videoWidth / v.videoHeight : 0; }
+    function shape(t) { const v = C.vid(t); return !t.classList.contains('cam-off') && v && v.videoWidth && v.videoHeight ? v.videoWidth / v.videoHeight : 0; }
     function range(t, tall, loose) {
       const a = shape(t);
       if (!a) return loose ? [0.01, 99] : [tall ? 0.92 : 1.2, 16 / 9];
@@ -598,7 +598,7 @@
         const l = pair && by[pair.localCandidateId]; const relay = !!(l && l.candidateType === 'relay');
         const bad = p.pc.connectionState !== 'connected' ? 2 : lost > 5 || rtt > 400 ? 2 : lost > 1.5 || rtt > 220 ? 1 : 0;
         rows.push(h('div', { class: 'nt' }, h('div', { class: 'nt-h' }, h('b', { dir: 'auto', text: C.nameOf(p) }), h('span', { class: 'nt-q q' + bad, text: bad === 2 ? __('ضعيف') : bad ? __('متوسّط') : __('جيّد') })),
-          h('dl', {}, ...[[__('الطريق'), relay ? (p.road === 'broker' ? __('عبر وسيط عصوم (مشفّر)') : /^turns:/.test(l.url || '') ? __('عبر خادم وسيط على المنفذ 443 (مشفّر)') : __('عبر خادم وسيط (مشفّر)')) : __('مباشر بين الجهازين')], [__('زمن الذهاب والعودة'), rtt ? __('{0} م.ث', rtt) : '…'], [__('الفاقد'), lost.toFixed(1) + '%'], [__('يصلك'), __('{0} ك.ب/ث', rate('in')) + (io.hh ? ` · \u2066${io.w}×${io.hh}\u2069` + (io.fps ? ' · ' + __('{0} صورة/ث', io.fps) : '') : '')], [__('ترسل'), __('{0} ك.ب/ث', rate('out'))]].flatMap(([a, c]) => [h('dt', { text: a }), h('dd', { text: c })]))));
+          h('dl', {}, ...[[__('الطريق'), relay ? (p.road === 'broker' ? __('عبر وسيط عصوم (مشفّر)') : /^turns:/.test(l.url || '') ? __('عبر خادم وسيط على المنفذ 443 (مشفّر)') : __('عبر خادم وسيط (مشفّر)')) : __('مباشر بين الجهازين')], ...(p.fanRx ? [[__('الصورة'), __('مرّة واحدة إلى الجميع عبر وسيط عصوم (مشفّرة)')]] : []), [__('زمن الذهاب والعودة'), rtt ? __('{0} م.ث', rtt) : '…'], [__('الفاقد'), lost.toFixed(1) + '%'], [__('يصلك'), __('{0} ك.ب/ث', rate('in')) + (io.hh ? ` · \u2066${io.w}×${io.hh}\u2069` + (io.fps ? ' · ' + __('{0} صورة/ث', io.fps) : '') : '')], [__('ترسل'), __('{0} ك.ب/ث', rate('out'))]].flatMap(([a, c]) => [h('dt', { text: a }), h('dd', { text: c })]))));
       }
       if (panel !== 'net') return;
       const fx = C.media.fx;

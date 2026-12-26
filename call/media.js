@@ -229,9 +229,9 @@
       }
       try {
         if (!ns) {
-          wasm = wasm || await (await fetch('rnnoise.wasm?v=2.0.42-my3lzje4')).arrayBuffer();
+          wasm = wasm || await (await fetch('rnnoise.wasm?v=2.0.42-my4b6sjh')).arrayBuffer();
           const ac = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
-          await ac.audioWorklet.addModule('denoise-worklet.js?v=2.0.42-my3lzje4');
+          await ac.audioWorklet.addModule('denoise-worklet.js?v=2.0.42-my4b6sjh');
           const node = new AudioWorkletNode(ac, 'asoum-denoise', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1], processorOptions: { wasm } });
           const dest = ac.createMediaStreamDestination(); node.connect(dest);
           ns = { ac, node, track: dest.stream.getAudioTracks()[0], src: null };
@@ -256,7 +256,7 @@
     let fx = null;
     function makeFx() {
       const gen = new MediaStreamTrackGenerator({ kind: 'video' });
-      const w = new Worker('fx-worker.js?v=2.0.42-my3lzje4');
+      const w = new Worker('fx-worker.js?v=2.0.42-my4b6sjh');
       const h = { track: gen, ok: false, ms: 0, gl: null, wait: null };
       w.postMessage({ c: 'out', writable: gen.writable }, [gen.writable]);
       w.onmessage = (ev) => {
